@@ -35,7 +35,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import javax.ws.rs.core.Response;
-import java.time.Duration;
 
 import static com.flipkart.drift.commons.utils.Constants.Workflow.WORKFLOW_EXCEPTION;
 
@@ -104,7 +103,6 @@ public class TemporalService {
                     GenericWorkflow.class,
                     WorkflowOptions.newBuilder()
                             .setWorkflowId(workflowId)
-                            .setWorkflowExecutionTimeout(Duration.ofMinutes(1440))
                             .setTaskQueue(driftConfiguration.getTemporalTaskQueue())
                             .setWorkflowIdReusePolicy(reusePolicy)
                             .build()
