@@ -31,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -204,6 +205,23 @@ class TemporalServiceTest {
         temporalService.executeWorkflow(second);
         assertEquals(WorkflowExecutionMode.SYNC, second.getWorkflowExecutionMode());
         verify(workflowDefinitionDao, times(2)).get("rtd_v2_workflow_LATEST", ConnectionType.HOT);
+    }
+
+    @Test
+    void loadOverlappingAnInvalidationIsNotCached() throws Exception {
+        // First read returns the pre-update SNAPSHOT, and the update's invalidation lands mid-read
+        when(workflowDefinitionDao.get("rtd_v2_workflow_SNAPSHOT", ConnectionType.HOT))
+                .thenAnswer(invocation -> {
+                    executionModeCache.invalidate("rtd_v2_workflow_SNAPSHOT");
+                    return workflowHB(null);
+                })
+                .thenReturn(workflowHB(ExecutionType.PARALLEL));
+
+        assertEquals(Optional.of(WorkflowExecutionMode.ASYNC),
+                executionModeCache.getParallelMode("rtd_v2_workflow", "SNAPSHOT"));
+        assertEquals(Optional.of(WorkflowExecutionMode.ASYNC),
+                executionModeCache.getParallelMode("rtd_v2_workflow", "SNAPSHOT"));
+        verify(workflowDefinitionDao, times(2)).get("rtd_v2_workflow_SNAPSHOT", ConnectionType.HOT);
     }
 
     private WorkflowStartRequest startRequest(String workflowId, String version) {

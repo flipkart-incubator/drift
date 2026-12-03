@@ -14,7 +14,9 @@ import com.google.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static com.flipkart.drift.commons.utils.Utility.generateRowKey;
 import static com.flipkart.drift.commons.utils.Utility.parseVersion;
@@ -29,7 +31,19 @@ import static com.flipkart.drift.commons.utils.Utility.parseVersion;
 public class ExecutionModeCache {
 
     private final WorkflowDefinitionDao workflowDefinitionDao;
-    private final Cache<String, Optional<WorkflowExecutionMode>> cache;
+    private final Cache<String, Entry> cache;
+    // Bumped on every invalidate; an entry loaded under an older generation read HBase before the update
+    private final ConcurrentHashMap<String, AtomicLong> generations = new ConcurrentHashMap<>();
+
+    private static final class Entry {
+        private final long generation;
+        private final Optional<WorkflowExecutionMode> mode;
+
+        private Entry(long generation, Optional<WorkflowExecutionMode> mode) {
+            this.generation = generation;
+            this.mode = mode;
+        }
+    }
 
     @Inject
     public ExecutionModeCache(WorkflowDefinitionDao workflowDefinitionDao, DriftConfiguration driftConfiguration) {
@@ -45,7 +59,20 @@ public class ExecutionModeCache {
     public Optional<WorkflowExecutionMode> getParallelMode(String workflowId, String version) {
         try {
             String rowKey = generateRowKey(workflowId, parseVersion(version));
-            return cache.get(rowKey, () -> load(rowKey));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                Entry entry = cache.get(rowKey, () -> {
+                    // Capture the generation before the HBase read so an invalidation during the read is detected
+                    long generation = currentGeneration(rowKey);
+                    return new Entry(generation, load(rowKey));
+                });
+                if (entry.generation == currentGeneration(rowKey)) {
+                    return entry.mode;
+                }
+                // Loaded before an invalidation landed: drop only this entry (not a newer one) and reload
+                cache.asMap().remove(rowKey, entry);
+            }
+            // Invalidations kept racing the load; serve a fresh read without caching it
+            return load(rowKey);
         } catch (Exception e) {
             log.warn("Could not pre-load workflow DSL for execution mode: {}", e.getMessage());
             return Optional.empty();
@@ -53,7 +80,13 @@ public class ExecutionModeCache {
     }
 
     public void invalidate(String rowKey) {
+        generations.computeIfAbsent(rowKey, k -> new AtomicLong()).incrementAndGet();
         cache.invalidate(rowKey);
+    }
+
+    private long currentGeneration(String rowKey) {
+        AtomicLong generation = generations.get(rowKey);
+        return generation == null ? 0L : generation.get();
     }
 
     private Optional<WorkflowExecutionMode> load(String rowKey) throws Exception {

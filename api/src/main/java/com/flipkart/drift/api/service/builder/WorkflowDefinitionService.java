@@ -59,10 +59,15 @@ public class WorkflowDefinitionService {
         this.executionModeCache = executionModeCache;
     }
 
-    // Worker DSL caches + this pod's start-path execution-mode cache
-    private void invalidateWorkflowCaches(String workflowKey) {
-        executionModeCache.invalidate(workflowKey);
-        cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, workflowKey);
+    // This pod's start-path execution-mode cache first (cannot fail), then worker DSL caches, whose
+    // fanout may throw — so a distributed failure never leaves a later key stale locally
+    private void invalidateWorkflowCaches(String... workflowKeys) {
+        for (String workflowKey : workflowKeys) {
+            executionModeCache.invalidate(workflowKey);
+        }
+        for (String workflowKey : workflowKeys) {
+            cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, workflowKey);
+        }
     }
 
     public Workflow addWorkflow(Workflow workflowData) {
@@ -257,8 +262,7 @@ public class WorkflowDefinitionService {
 
                 String versionKey = generateRowKey(id, version);
                 createWorkflow(versionKey, workflow); // ABC_1
-                invalidateWorkflowCaches(versionKey);
-                invalidateWorkflowCaches(latestKey);
+                invalidateWorkflowCaches(versionKey, latestKey);
 
                 return;
             }
@@ -271,8 +275,7 @@ public class WorkflowDefinitionService {
             createWorkflow(versionKey, workflow); // ABC_2 abc_3
 
             updateWorkflowInHBase(latestKey, workflow); //ABC_LATEST->Data of ABC_2 abc3
-            invalidateWorkflowCaches(versionKey);
-            invalidateWorkflowCaches(latestKey);
+            invalidateWorkflowCaches(versionKey, latestKey);
 
         } catch (Exception e) {
             throw new ApiException("Error while publishing workflow in HBase", Response.Status.INTERNAL_SERVER_ERROR, e);
