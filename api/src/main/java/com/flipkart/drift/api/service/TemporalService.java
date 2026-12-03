@@ -177,11 +177,11 @@ public class TemporalService {
             workflowResumeRequest.setThreadContext(RequestThreadContext.get().getLegacyThreadContext());
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowResumeRequest.getWorkflowId());
 
-            // Explicit ASYNC on the request skips the pre-signal state query (external event callers set ASYNC here).
-            // Otherwise falls back to the mode persisted when the workflow was started.
-            WorkflowExecutionMode executionMode = workflowResumeRequest.getWorkflowExecutionMode() == WorkflowExecutionMode.ASYNC
-                    ? WorkflowExecutionMode.ASYNC
-                    : resolveResumeExecutionMode(workflowResumeRequest, workflow.getWorkflowState());
+            // Request-level mode takes priority (external event callers set ASYNC here).
+            // Falls back to the mode persisted when the workflow was started.
+            WorkflowState currentState = workflow.getWorkflowState();
+            WorkflowExecutionMode executionMode = resolveResumeExecutionMode(
+                    workflowResumeRequest, currentState);
 
             if (executionMode == WorkflowExecutionMode.ASYNC) {
                 workflow.resumeWorkflow(workflowResumeRequest);

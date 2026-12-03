@@ -24,7 +24,6 @@ import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.client.WorkflowOptions;
 import org.junit.jupiter.api.AfterEach;
-import org.mockito.InOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -40,7 +39,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -268,22 +266,23 @@ class TemporalServiceTest {
     }
 
     @Test
-    void explicitAsyncResumeSkipsPreSignalQueryAndKeepsFullResponse() {
+    void persistedParallelSyncModeWinsOverRequestAsync() throws Exception {
         GenericWorkflow workflowStub = mock(GenericWorkflow.class);
         when(mockClient.newWorkflowStub(GenericWorkflow.class, "WF-resume-1")).thenReturn(workflowStub);
-        when(workflowStub.getWorkflowState()).thenReturn(stateFor("WF-resume-1"));
+        WorkflowState state = stateFor("WF-resume-1");
+        state.setExecutionType(ExecutionType.PARALLEL);
+        state.setWorkflowExecutionMode(WorkflowExecutionMode.SYNC);
+        when(workflowStub.getWorkflowState()).thenReturn(state);
 
         WorkflowResumeRequest request = new WorkflowResumeRequest();
         request.setWorkflowId("WF-resume-1");
         request.setWorkflowExecutionMode(WorkflowExecutionMode.ASYNC);
-        WorkflowResponse response = temporalService.resumeWorkflow(request);
+        temporalService.resumeWorkflow(request);
 
-        assertEquals("WF-resume-1", response.getWorkflowId());
-        assertEquals("SUCCESS", response.getDisposition());
-        InOrder inOrder = inOrder(workflowStub);
-        inOrder.verify(workflowStub).resumeWorkflow(request);
-        inOrder.verify(workflowStub).getWorkflowState();
-        verify(workflowStub, times(1)).getWorkflowState();
+        // SYNC path: the signal goes through the Redis subscription, not a direct signal
+        verify(redisPubSubService).subscribeAndExecute(org.mockito.ArgumentMatchers.eq("WF-resume-1"), any(),
+                org.mockito.ArgumentMatchers.eq(TemporalService.RESUME));
+        verify(workflowStub, never()).resumeWorkflow(request);
     }
 
     @SuppressWarnings("unchecked")
