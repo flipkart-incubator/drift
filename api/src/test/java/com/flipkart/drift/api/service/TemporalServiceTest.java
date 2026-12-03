@@ -4,7 +4,9 @@ import com.codahale.metrics.MetricRegistry;
 import com.flipkart.drift.api.config.DriftConfiguration;
 import com.flipkart.drift.api.config.IdempotencyConfig;
 import com.flipkart.drift.api.filters.RequestThreadContext;
-import com.flipkart.drift.api.service.builder.WorkflowDefinitionService;
+import com.flipkart.drift.persistence.dao.ConnectionType;
+import com.flipkart.drift.persistence.dao.WorkflowDefinitionDao;
+import com.flipkart.drift.persistence.entity.WorkflowHB;
 import com.flipkart.drift.api.service.idempotency.IdempotencyMetrics;
 import com.flipkart.drift.commons.model.enums.ExecutionType;
 import com.flipkart.drift.commons.model.node.Workflow;
@@ -22,6 +24,7 @@ import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.client.WorkflowOptions;
 import org.junit.jupiter.api.AfterEach;
+import org.mockito.InOrder;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -52,7 +55,8 @@ class TemporalServiceTest {
     private TemporalService temporalService;
     private WorkflowClient mockClient;
     private RedisPubSubService redisPubSubService;
-    private WorkflowDefinitionService workflowDefinitionService;
+    private WorkflowDefinitionDao workflowDefinitionDao;
+    private ExecutionModeCache executionModeCache;
 
     @BeforeEach
     void setUp() throws Exception {
@@ -66,9 +70,10 @@ class TemporalServiceTest {
         Utility utility = new Utility();
         IdempotencyMetrics idempotencyMetrics = new IdempotencyMetrics(new MetricRegistry());
 
-        workflowDefinitionService = mock(WorkflowDefinitionService.class);
+        workflowDefinitionDao = mock(WorkflowDefinitionDao.class);
+        executionModeCache = new ExecutionModeCache(workflowDefinitionDao, configuration);
         temporalService = new TemporalService(redisPubSubService, configuration, utility, idempotencyMetrics,
-                workflowDefinitionService);
+                executionModeCache);
 
         mockClient = mock(WorkflowClient.class);
         Field clientField = TemporalService.class.getDeclaredField("client");
@@ -165,32 +170,62 @@ class TemporalServiceTest {
     }
 
     @Test
-    void parallelDslModeIsCachedAndLoadedWithoutNodeEnrichment() {
-        Workflow parallel = new Workflow();
-        parallel.setExecutionType(ExecutionType.PARALLEL);
-        when(workflowDefinitionService.getWorkflowById("rtd_v2_workflow", "14")).thenReturn(parallel);
+    void parallelDslModeIsCachedWithSingleHBaseRead() throws Exception {
+        when(workflowDefinitionDao.get("rtd_v2_workflow_14", ConnectionType.HOT)).thenReturn(workflowHB(ExecutionType.PARALLEL));
         GenericWorkflow workflowStub = mock(GenericWorkflow.class);
         when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
                 any(WorkflowOptions.class))).thenReturn(workflowStub);
 
         for (int i = 0; i < 2; i++) {
-            WorkflowStartRequest request = new WorkflowStartRequest();
-            request.setWorkflowId("WF-parallel-" + i);
-            request.setParams(new HashMap<>(Map.of("workflowId", "rtd_v2_workflow", "version", "14")));
-            WorkflowResponse response = temporalService.executeWorkflow(request);
+            WorkflowResponse response = temporalService.executeWorkflow(startRequest("WF-parallel-" + i, "14"));
             assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
-            assertEquals(WorkflowExecutionMode.ASYNC, request.getWorkflowExecutionMode());
         }
 
-        verify(workflowDefinitionService, times(1)).getWorkflowById("rtd_v2_workflow", "14");
-        verify(workflowDefinitionService, never()).getWorkflowById(any(), any(), anyBoolean());
+        verify(workflowDefinitionDao, times(1)).get(any(String.class), any(ConnectionType.class));
         verify(workflowStub, never()).getWorkflowState();
     }
 
     @Test
-    void asyncResumeSignalsWithoutQuerying() {
+    void invalidatedAliasEntryReloadsDefinition() throws Exception {
+        when(workflowDefinitionDao.get("rtd_v2_workflow_LATEST", ConnectionType.HOT))
+                .thenReturn(workflowHB(ExecutionType.PARALLEL), workflowHB(null));
+        GenericWorkflow workflowStub = mock(GenericWorkflow.class);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(workflowStub);
+        when(workflowStub.getWorkflowState()).thenReturn(stateFor("WF-alias-2"));
+
+        WorkflowStartRequest first = startRequest("WF-alias-1", "LATEST");
+        temporalService.executeWorkflow(first);
+        assertEquals(WorkflowExecutionMode.ASYNC, first.getWorkflowExecutionMode());
+
+        executionModeCache.invalidate("rtd_v2_workflow_LATEST");
+
+        WorkflowStartRequest second = startRequest("WF-alias-2", "LATEST");
+        temporalService.executeWorkflow(second);
+        assertEquals(WorkflowExecutionMode.SYNC, second.getWorkflowExecutionMode());
+        verify(workflowDefinitionDao, times(2)).get("rtd_v2_workflow_LATEST", ConnectionType.HOT);
+    }
+
+    private WorkflowStartRequest startRequest(String workflowId, String version) {
+        WorkflowStartRequest request = new WorkflowStartRequest();
+        request.setWorkflowId(workflowId);
+        request.setParams(new HashMap<>(Map.of("workflowId", "rtd_v2_workflow", "version", version)));
+        return request;
+    }
+
+    private WorkflowHB workflowHB(ExecutionType executionType) {
+        Workflow workflow = new Workflow();
+        workflow.setExecutionType(executionType);
+        WorkflowHB workflowHB = new WorkflowHB();
+        workflowHB.setWorkflowData(workflow);
+        return workflowHB;
+    }
+
+    @Test
+    void explicitAsyncResumeSkipsPreSignalQueryAndKeepsFullResponse() {
         GenericWorkflow workflowStub = mock(GenericWorkflow.class);
         when(mockClient.newWorkflowStub(GenericWorkflow.class, "WF-resume-1")).thenReturn(workflowStub);
+        when(workflowStub.getWorkflowState()).thenReturn(stateFor("WF-resume-1"));
 
         WorkflowResumeRequest request = new WorkflowResumeRequest();
         request.setWorkflowId("WF-resume-1");
@@ -198,9 +233,11 @@ class TemporalServiceTest {
         WorkflowResponse response = temporalService.resumeWorkflow(request);
 
         assertEquals("WF-resume-1", response.getWorkflowId());
-        assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
-        verify(workflowStub).resumeWorkflow(request);
-        verify(workflowStub, never()).getWorkflowState();
+        assertEquals("SUCCESS", response.getDisposition());
+        InOrder inOrder = inOrder(workflowStub);
+        inOrder.verify(workflowStub).resumeWorkflow(request);
+        inOrder.verify(workflowStub).getWorkflowState();
+        verify(workflowStub, times(1)).getWorkflowState();
     }
 
     @SuppressWarnings("unchecked")

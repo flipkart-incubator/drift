@@ -46,7 +46,9 @@ staticCacheRefreshConfig:
   nodeDefinitionConfig: 5
   workflowConfig: 5
 
-# Start-path cache of the execution mode derived from the workflow DSL (key: workflowId:version)
+# Start-path cache of the execution mode derived from the workflow DSL (key: <workflowId>_<version> row key).
+# Publish / markActive / SNAPSHOT update invalidate the affected entries on the API pod serving that request;
+# other API pods pick up alias (LATEST/ACTIVE/SNAPSHOT) changes within ttlMinutes. Numbered versions never go stale.
 executionModeCacheConfig:
   ttlMinutes: ${EXECUTION_MODE_CACHE_TTL_MINUTES:-60}
   maxEntries: ${EXECUTION_MODE_CACHE_MAX_ENTRIES:-1000}

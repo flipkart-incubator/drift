@@ -1,15 +1,12 @@
 package com.flipkart.drift.api.service;
 
 import com.flipkart.drift.api.config.DriftConfiguration;
-import com.flipkart.drift.api.config.ExecutionModeCacheConfig;
 import com.flipkart.drift.api.config.RedisConfiguration;
 import com.flipkart.drift.api.exception.ApiException;
 import com.flipkart.drift.api.filters.RequestThreadContext;
-import com.flipkart.drift.api.service.builder.WorkflowDefinitionService;
 import com.flipkart.drift.api.service.idempotency.IdempotencyMetrics;
 import com.flipkart.drift.api.service.utils.Utility;
 import com.flipkart.drift.commons.model.enums.ExecutionType;
-import com.flipkart.drift.commons.model.node.Workflow;
 import com.flipkart.drift.commons.model.temporal.WorkflowState;
 import com.flipkart.drift.sdk.model.enums.WorkflowExecutionMode;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
@@ -21,8 +18,6 @@ import com.flipkart.drift.sdk.model.response.View;
 import com.flipkart.drift.sdk.model.response.WorkflowResponse;
 import com.flipkart.drift.sdk.model.response.WorkflowUtilityResponse;
 import com.flipkart.drift.workflows.GenericWorkflow;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import com.google.inject.Inject;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
 import io.temporal.client.WorkflowClient;
@@ -40,7 +35,6 @@ import org.apache.commons.lang3.StringUtils;
 import javax.ws.rs.core.Response;
 import java.time.Duration;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 
 import static com.flipkart.drift.commons.utils.Constants.Workflow.WORKFLOW_EXCEPTION;
 
@@ -55,20 +49,17 @@ public class TemporalService {
     private final Utility utility;
     private final DriftConfiguration driftConfiguration;
     private final IdempotencyMetrics idempotencyMetrics;
-    private final WorkflowDefinitionService workflowDefinitionService;
+    private final ExecutionModeCache executionModeCache;
 
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String VERSION_PARAM = "version";
-
-    // "id:version" -> execution mode forced by a PARALLEL DSL (empty for non-parallel); a miss costs one HBase read
-    private final Cache<String, Optional<WorkflowExecutionMode>> parallelModeCache;
 
     @Inject
     public TemporalService(RedisPubSubService redisPubSubService,
                            DriftConfiguration driftConfiguration,
                            Utility utility,
                            IdempotencyMetrics idempotencyMetrics,
-                           WorkflowDefinitionService workflowDefinitionService) {
+                           ExecutionModeCache executionModeCache) {
         this.stubsOptions = WorkflowServiceStubsOptions
                 .newBuilder()
                 .setTarget(driftConfiguration.getTemporalFrontEnd())
@@ -79,13 +70,7 @@ public class TemporalService {
         this.utility = utility;
         this.driftConfiguration = driftConfiguration;
         this.idempotencyMetrics = idempotencyMetrics;
-        this.workflowDefinitionService = workflowDefinitionService;
-        ExecutionModeCacheConfig cacheConfig = driftConfiguration.getExecutionModeCacheConfig() != null
-                ? driftConfiguration.getExecutionModeCacheConfig() : new ExecutionModeCacheConfig();
-        this.parallelModeCache = CacheBuilder.newBuilder()
-                .expireAfterWrite(cacheConfig.getTtlMinutes(), TimeUnit.MINUTES)
-                .maximumSize(cacheConfig.getMaxEntries())
-                .build();
+        this.executionModeCache = executionModeCache;
     }
 
     public WorkflowResponse startWorkflow(WorkflowStartRequest workflowStartRequest) {
@@ -192,19 +177,15 @@ public class TemporalService {
             workflowResumeRequest.setThreadContext(RequestThreadContext.get().getLegacyThreadContext());
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowResumeRequest.getWorkflowId());
 
-            // Explicit ASYNC on the request skips the state query (external event callers set ASYNC here).
+            // Explicit ASYNC on the request skips the pre-signal state query (external event callers set ASYNC here).
             // Otherwise falls back to the mode persisted when the workflow was started.
             WorkflowExecutionMode executionMode = workflowResumeRequest.getWorkflowExecutionMode() == WorkflowExecutionMode.ASYNC
                     ? WorkflowExecutionMode.ASYNC
                     : resolveResumeExecutionMode(workflowResumeRequest, workflow.getWorkflowState());
 
             if (executionMode == WorkflowExecutionMode.ASYNC) {
-                // Signal is processed asynchronously, so a post-signal query would race; mirror ASYNC start
                 workflow.resumeWorkflow(workflowResumeRequest);
-                return WorkflowResponse.builder()
-                        .workflowId(workflowResumeRequest.getWorkflowId())
-                        .workflowStatus(WorkflowStatus.RUNNING)
-                        .build();
+                return buildResponseAndReturn(workflow);
             } else {
                 RedisConfiguration redisConfiguration = driftConfiguration.getRedisConfiguration();
                 if (redisConfiguration != null && !redisConfiguration.isRedisEnabled()) {
@@ -331,20 +312,6 @@ public class TemporalService {
         if (wfId == null || version == null) {
             return Optional.empty();
         }
-        try {
-            // Only executionType/workflowExecutionMode are needed, so skip node-definition enrichment
-            return parallelModeCache.get(wfId + ":" + version, () -> {
-                Workflow workflow = workflowDefinitionService.getWorkflowById(wfId.toString(), version.toString());
-                if (workflow == null || !workflow.isParallel()) {
-                    return Optional.empty();
-                }
-                return Optional.of(workflow.getWorkflowExecutionMode() != null
-                        ? workflow.getWorkflowExecutionMode()
-                        : WorkflowExecutionMode.ASYNC);
-            });
-        } catch (Exception e) {
-            log.warn("Could not pre-load workflow DSL for execution mode: {}", e.getMessage());
-            return Optional.empty();
-        }
+        return executionModeCache.getParallelMode(wfId.toString(), version.toString());
     }
 }

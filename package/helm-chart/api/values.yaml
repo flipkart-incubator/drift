@@ -35,7 +35,7 @@ env:
   HBASE_CONFIG_BUCKET: "file:////usr/share/drift-api/config/hbase.properties"
   TEMPORAL_FRONTEND: "your-temporal-frontend:7233"
   TEMPORAL_TASK_QUEUE: "DRIFT_QUEUE"
-  # Start-path DSL execution-mode cache (key: workflowId:version)
+  # Start-path DSL execution-mode cache; alias versions (LATEST/ACTIVE) on other API pods can lag a publish by up to the TTL
   EXECUTION_MODE_CACHE_TTL_MINUTES: "60"
   EXECUTION_MODE_CACHE_MAX_ENTRIES: "1000"
   HADOOP_USERNAME: "your-hadoop-username"
