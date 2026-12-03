@@ -35,6 +35,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 
 import javax.ws.rs.core.Response;
+import java.time.Duration;
 
 import static com.flipkart.drift.commons.utils.Constants.Workflow.WORKFLOW_EXCEPTION;
 
@@ -99,14 +100,15 @@ public class TemporalService {
 
         GenericWorkflow workflow;
         try {
-            workflow = client.newWorkflowStub(
-                    GenericWorkflow.class,
-                    WorkflowOptions.newBuilder()
-                            .setWorkflowId(workflowId)
-                            .setTaskQueue(driftConfiguration.getTemporalTaskQueue())
-                            .setWorkflowIdReusePolicy(reusePolicy)
-                            .build()
-            );
+            WorkflowOptions.Builder optionsBuilder = WorkflowOptions.newBuilder()
+                    .setWorkflowId(workflowId)
+                    .setTaskQueue(driftConfiguration.getTemporalTaskQueue())
+                    .setWorkflowIdReusePolicy(reusePolicy);
+            Long timeoutMinutes = driftConfiguration.getWorkflowExecutionTimeoutMinutes();
+            if (timeoutMinutes != null && timeoutMinutes > 0) {
+                optionsBuilder.setWorkflowExecutionTimeout(Duration.ofMinutes(timeoutMinutes));
+            }
+            workflow = client.newWorkflowStub(GenericWorkflow.class, optionsBuilder.build());
 
             if (executionMode == WorkflowExecutionMode.ASYNC) {
                 WorkflowClient.start(workflow::startWorkflow, workflowStartRequest);

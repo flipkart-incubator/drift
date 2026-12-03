@@ -21,9 +21,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
+import java.time.Duration;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -41,10 +44,11 @@ class TemporalServiceTest {
     private TemporalService temporalService;
     private WorkflowClient mockClient;
     private RedisPubSubService redisPubSubService;
+    private DriftConfiguration configuration;
 
     @BeforeEach
     void setUp() throws Exception {
-        DriftConfiguration configuration = new DriftConfiguration();
+        configuration = new DriftConfiguration();
         configuration.setTemporalFrontEnd("localhost:7233");
         configuration.setTemporalTaskQueue("test-queue");
         IdempotencyConfig idempotencyConfig = new IdempotencyConfig();
@@ -96,6 +100,30 @@ class TemporalServiceTest {
 
         assertEquals("WF-legacy-1", response.getWorkflowId());
         assertFalse(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+    }
+
+    @Test
+    void workflowExecutionTimeoutAppliedOnlyWhenPositive() {
+        assertEquals(Duration.ofMinutes(1440), startAndCaptureOptions(1440L).getWorkflowExecutionTimeout());
+        assertNull(startAndCaptureOptions(0L).getWorkflowExecutionTimeout());
+        assertNull(startAndCaptureOptions(null).getWorkflowExecutionTimeout());
+    }
+
+    private WorkflowOptions startAndCaptureOptions(Long timeoutMinutes) {
+        configuration.setWorkflowExecutionTimeoutMinutes(timeoutMinutes);
+        AtomicReference<WorkflowOptions> captured = new AtomicReference<>();
+        GenericWorkflow workflowStub = mock(GenericWorkflow.class);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenAnswer(invocation -> {
+            captured.set(invocation.getArgument(1));
+            return workflowStub;
+        });
+        when(workflowStub.getWorkflowState()).thenReturn(stateFor("WF-timeout-1"));
+
+        WorkflowStartRequest request = new WorkflowStartRequest();
+        request.setWorkflowId("WF-timeout-1");
+        temporalService.executeWorkflow(request);
+        return captured.get();
     }
 
     @Test
