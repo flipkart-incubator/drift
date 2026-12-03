@@ -119,8 +119,11 @@ public class WorkflowDefinitionService {
         }
 
         validateWorkflowBeforePublish(existingWorkflow);
-        updateWorkflowInHBase(workflowKey, existingWorkflow);
-        executionModeCache.invalidate(workflowKey);
+        try {
+            updateWorkflowInHBase(workflowKey, existingWorkflow);
+        } finally {
+            executionModeCache.invalidate(workflowKey);
+        }
         return existingWorkflow;
     }
 
