@@ -14,9 +14,8 @@ import com.google.inject.Singleton;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 
 import static com.flipkart.drift.commons.utils.Utility.generateRowKey;
 import static com.flipkart.drift.commons.utils.Utility.parseVersion;
@@ -32,8 +31,11 @@ public class ExecutionModeCache {
 
     private final WorkflowDefinitionDao workflowDefinitionDao;
     private final Cache<String, Entry> cache;
-    // Bumped on every invalidate; an entry loaded under an older generation read HBase before the update
-    private final ConcurrentHashMap<String, AtomicLong> generations = new ConcurrentHashMap<>();
+    // Fixed-size striped generations, bumped on invalidate; an entry loaded under an older generation of its
+    // stripe may have read HBase before the update. Bounded regardless of how many versions are published;
+    // a collision only causes a spurious reload, never a stale hit.
+    private static final int GENERATION_STRIPES = 256;
+    private final AtomicLongArray generations = new AtomicLongArray(GENERATION_STRIPES);
 
     private static final class Entry {
         private final long generation;
@@ -80,13 +82,16 @@ public class ExecutionModeCache {
     }
 
     public void invalidate(String rowKey) {
-        generations.computeIfAbsent(rowKey, k -> new AtomicLong()).incrementAndGet();
+        generations.incrementAndGet(stripe(rowKey));
         cache.invalidate(rowKey);
     }
 
     private long currentGeneration(String rowKey) {
-        AtomicLong generation = generations.get(rowKey);
-        return generation == null ? 0L : generation.get();
+        return generations.get(stripe(rowKey));
+    }
+
+    private static int stripe(String rowKey) {
+        return Math.floorMod(rowKey.hashCode(), GENERATION_STRIPES);
     }
 
     private Optional<WorkflowExecutionMode> load(String rowKey) throws Exception {
