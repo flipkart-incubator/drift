@@ -124,7 +124,11 @@ configFiles:
       activityTaskPoller: 50
       workflowCacheSize: 600
       maxWorkflowThreadCount: 800
-    
+
+    activityDefaults:
+      contextTimeoutSeconds: 1800
+      contextMaxAttempts: 3
+
     hadoopUserName: ${HADOOP_USERNAME}
     hadoopLoginUser: ${HADOOP_LOGIN_USER}
     

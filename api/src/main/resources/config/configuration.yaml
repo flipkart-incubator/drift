@@ -69,6 +69,9 @@ temporalFrontEnd: ${TEMPORAL_FRONTEND}
 
 temporalTaskQueue: ${TEMPORAL_TASK_QUEUE}
 
+# Workflow execution timeout in minutes; set 0 for no timeout (workflow stays RUNNING until completed/terminated)
+workflowExecutionTimeoutMinutes: ${WORKFLOW_EXECUTION_TIMEOUT_MINUTES:-1440}
+
 hadoopUserName: ${HADOOP_USERNAME}
 
 hadoopLoginUser: ${HADOOP_LOGIN_USER}
