@@ -1,6 +1,7 @@
 package com.flipkart.drift.api.service;
 
 import com.flipkart.drift.api.config.DriftConfiguration;
+import com.flipkart.drift.api.config.ExecutionModeCacheConfig;
 import com.flipkart.drift.api.config.RedisConfiguration;
 import com.flipkart.drift.api.exception.ApiException;
 import com.flipkart.drift.api.filters.RequestThreadContext;
@@ -19,8 +20,6 @@ import com.flipkart.drift.sdk.model.request.WorkflowUtilityRequest;
 import com.flipkart.drift.sdk.model.response.View;
 import com.flipkart.drift.sdk.model.response.WorkflowResponse;
 import com.flipkart.drift.sdk.model.response.WorkflowUtilityResponse;
-import com.flipkart.drift.persistence.bootstrap.CacheMaxEntriesConfig;
-import com.flipkart.drift.persistence.bootstrap.StaticCacheRefreshConfig;
 import com.flipkart.drift.workflows.GenericWorkflow;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -60,10 +59,8 @@ public class TemporalService {
 
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String VERSION_PARAM = "version";
-    private static final long DEFAULT_MODE_CACHE_TTL_MINUTES = 5;
-    private static final long DEFAULT_MODE_CACHE_MAX_ENTRIES = 1000;
 
-    // "id:version" -> execution mode forced by a PARALLEL DSL (empty for non-parallel); avoids an HBase read per start
+    // "id:version" -> execution mode forced by a PARALLEL DSL (empty for non-parallel); a miss costs one HBase read
     private final Cache<String, Optional<WorkflowExecutionMode>> parallelModeCache;
 
     @Inject
@@ -83,22 +80,12 @@ public class TemporalService {
         this.driftConfiguration = driftConfiguration;
         this.idempotencyMetrics = idempotencyMetrics;
         this.workflowDefinitionService = workflowDefinitionService;
+        ExecutionModeCacheConfig cacheConfig = driftConfiguration.getExecutionModeCacheConfig() != null
+                ? driftConfiguration.getExecutionModeCacheConfig() : new ExecutionModeCacheConfig();
         this.parallelModeCache = CacheBuilder.newBuilder()
-                .expireAfterWrite(modeCacheTtlMinutes(driftConfiguration), TimeUnit.MINUTES)
-                .maximumSize(modeCacheMaxEntries(driftConfiguration))
+                .expireAfterWrite(cacheConfig.getTtlMinutes(), TimeUnit.MINUTES)
+                .maximumSize(cacheConfig.getMaxEntries())
                 .build();
-    }
-
-    private static long modeCacheTtlMinutes(DriftConfiguration config) {
-        StaticCacheRefreshConfig refresh = config.getStaticCacheRefreshConfig();
-        return refresh != null && refresh.getWorkflowConfig() != null
-                ? refresh.getWorkflowConfig() : DEFAULT_MODE_CACHE_TTL_MINUTES;
-    }
-
-    private static long modeCacheMaxEntries(DriftConfiguration config) {
-        CacheMaxEntriesConfig maxEntries = config.getCacheMaxEntriesConfig();
-        return maxEntries != null && maxEntries.getWorkflowConfig() != null
-                ? maxEntries.getWorkflowConfig() : DEFAULT_MODE_CACHE_MAX_ENTRIES;
     }
 
     public WorkflowResponse startWorkflow(WorkflowStartRequest workflowStartRequest) {

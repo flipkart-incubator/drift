@@ -46,6 +46,10 @@ data:
       nodeDefinitionConfig: 5
       workflowConfig: 5
     
+    executionModeCacheConfig:
+      ttlMinutes: {{ .Values.env.EXECUTION_MODE_CACHE_TTL_MINUTES | default "60" }}
+      maxEntries: {{ .Values.env.EXECUTION_MODE_CACHE_MAX_ENTRIES | default "1000" }}
+
     cacheMaxEntriesConfig:
       nodeDefinitionConfig: 1000 # 100 nodes, 10 versions each
       workflowConfig: 1000 # 100 workflows, 10 versions each
