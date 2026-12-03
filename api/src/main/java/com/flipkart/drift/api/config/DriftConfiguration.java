@@ -33,6 +33,8 @@ public class DriftConfiguration extends Configuration {
     private String temporalFrontEnd;
     @NotNull
     private String temporalTaskQueue;
+    /** Workflow execution timeout in minutes; null or <= 0 means no timeout (runs until completed/terminated). */
+    private Long workflowExecutionTimeoutMinutes;
     @NotNull
     private String hadoopUserName;
     @NotNull

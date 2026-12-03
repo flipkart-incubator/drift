@@ -55,6 +55,9 @@ data:
     temporalFrontEnd: {{ .Values.env.TEMPORAL_FRONTEND }}
     
     temporalTaskQueue: {{ .Values.env.TEMPORAL_TASK_QUEUE }}
+
+    # Workflow execution timeout in minutes; "0" disables the timeout
+    workflowExecutionTimeoutMinutes: {{ .Values.env.WORKFLOW_EXECUTION_TIMEOUT_MINUTES | default "1440" }}
     
     hadoopUserName: {{ .Values.env.HADOOP_USERNAME }}
     

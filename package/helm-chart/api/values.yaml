@@ -35,6 +35,8 @@ env:
   HBASE_CONFIG_BUCKET: "file:////usr/share/drift-api/config/hbase.properties"
   TEMPORAL_FRONTEND: "your-temporal-frontend:7233"
   TEMPORAL_TASK_QUEUE: "DRIFT_QUEUE"
+  # Workflow execution timeout in minutes; 0 disables the timeout
+  WORKFLOW_EXECUTION_TIMEOUT_MINUTES: "1440"
   HADOOP_USERNAME: "your-hadoop-username"
   HADOOP_LOGIN_USER: "your-hadoop-login-user"
   ZOOKEEPER_QUORUM_HOT: "your-zookeeper-quorum"
