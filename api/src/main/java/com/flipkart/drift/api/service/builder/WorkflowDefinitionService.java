@@ -3,6 +3,7 @@ package com.flipkart.drift.api.service.builder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.flipkart.drift.api.client.CacheInvalidationClient;
+import com.flipkart.drift.api.service.ExecutionModeCache;
 import com.flipkart.drift.api.service.utils.WorkflowGraphNode;
 import com.flipkart.drift.commons.exception.ApiException;
 import com.flipkart.drift.commons.model.enums.NodeType;
@@ -44,15 +45,29 @@ public class WorkflowDefinitionService {
     private final WorkflowDefinitionDao workflowDefinitionDao;
     private final CacheInvalidationClient cacheInvalidationClient;
     private final NodeDefinitionService nodeDefinitionService;
+    private final ExecutionModeCache executionModeCache;
 
 
     @Inject
     public WorkflowDefinitionService(WorkflowDefinitionDao workflowDefinitionDao, ObjectMapper objectMapper,
                                      CacheInvalidationClient cacheInvalidationClient,
-                                     NodeDefinitionService nodeDefinitionService) {
+                                     NodeDefinitionService nodeDefinitionService,
+                                     ExecutionModeCache executionModeCache) {
         this.workflowDefinitionDao = workflowDefinitionDao;
         this.cacheInvalidationClient = cacheInvalidationClient;
         this.nodeDefinitionService = nodeDefinitionService;
+        this.executionModeCache = executionModeCache;
+    }
+
+    // This pod's start-path execution-mode cache first (cannot fail), then worker DSL caches, whose
+    // fanout may throw — so a distributed failure never leaves a later key stale locally
+    private void invalidateWorkflowCaches(String... workflowKeys) {
+        for (String workflowKey : workflowKeys) {
+            executionModeCache.invalidate(workflowKey);
+        }
+        for (String workflowKey : workflowKeys) {
+            cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, workflowKey);
+        }
     }
 
     public Workflow addWorkflow(Workflow workflowData) {
@@ -104,7 +119,11 @@ public class WorkflowDefinitionService {
         }
 
         validateWorkflowBeforePublish(existingWorkflow);
-        updateWorkflowInHBase(workflowKey, existingWorkflow);
+        try {
+            updateWorkflowInHBase(workflowKey, existingWorkflow);
+        } finally {
+            executionModeCache.invalidate(workflowKey);
+        }
         return existingWorkflow;
     }
 
@@ -246,8 +265,7 @@ public class WorkflowDefinitionService {
 
                 String versionKey = generateRowKey(id, version);
                 createWorkflow(versionKey, workflow); // ABC_1
-                cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, versionKey);
-                cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, latestKey);
+                invalidateWorkflowCaches(versionKey, latestKey);
 
                 return;
             }
@@ -260,8 +278,7 @@ public class WorkflowDefinitionService {
             createWorkflow(versionKey, workflow); // ABC_2 abc_3
 
             updateWorkflowInHBase(latestKey, workflow); //ABC_LATEST->Data of ABC_2 abc3
-            cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, versionKey);
-            cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, latestKey);
+            invalidateWorkflowCaches(versionKey, latestKey);
 
         } catch (Exception e) {
             throw new ApiException("Error while publishing workflow in HBase", Response.Status.INTERNAL_SERVER_ERROR, e);
@@ -321,7 +338,7 @@ public class WorkflowDefinitionService {
 
         String activeKey = generateRowKey(id, Version.ACTIVE);
         createWorkflow(activeKey, workflow);
-        cacheInvalidationClient.invalidate(WORKFLOW_EVENT_ID, activeKey);
+        invalidateWorkflowCaches(activeKey);
 
     }
 

@@ -4,10 +4,17 @@ import com.codahale.metrics.MetricRegistry;
 import com.flipkart.drift.api.config.DriftConfiguration;
 import com.flipkart.drift.api.config.IdempotencyConfig;
 import com.flipkart.drift.api.filters.RequestThreadContext;
-import com.flipkart.drift.api.service.builder.WorkflowDefinitionService;
+import com.flipkart.drift.persistence.dao.ConnectionType;
+import com.flipkart.drift.persistence.dao.WorkflowDefinitionDao;
+import com.flipkart.drift.persistence.entity.WorkflowHB;
 import com.flipkart.drift.api.service.idempotency.IdempotencyMetrics;
+import com.flipkart.drift.commons.model.enums.ExecutionType;
+import com.flipkart.drift.commons.model.node.Workflow;
 import com.flipkart.drift.commons.model.temporal.WorkflowState;
 import com.flipkart.drift.api.service.utils.Utility;
+import com.flipkart.drift.sdk.model.enums.WorkflowExecutionMode;
+import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
+import com.flipkart.drift.sdk.model.request.WorkflowResumeRequest;
 import com.flipkart.drift.sdk.model.request.WorkflowStartRequest;
 import com.flipkart.drift.sdk.model.response.WorkflowResponse;
 import com.flipkart.drift.workflows.GenericWorkflow;
@@ -23,6 +30,9 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,6 +40,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -44,6 +57,8 @@ class TemporalServiceTest {
     private TemporalService temporalService;
     private WorkflowClient mockClient;
     private RedisPubSubService redisPubSubService;
+    private WorkflowDefinitionDao workflowDefinitionDao;
+    private ExecutionModeCache executionModeCache;
     private DriftConfiguration configuration;
 
     @BeforeEach
@@ -58,8 +73,10 @@ class TemporalServiceTest {
         Utility utility = new Utility();
         IdempotencyMetrics idempotencyMetrics = new IdempotencyMetrics(new MetricRegistry());
 
+        workflowDefinitionDao = mock(WorkflowDefinitionDao.class);
+        executionModeCache = new ExecutionModeCache(workflowDefinitionDao, configuration);
         temporalService = new TemporalService(redisPubSubService, configuration, utility, idempotencyMetrics,
-                mock(WorkflowDefinitionService.class));
+                executionModeCache);
 
         mockClient = mock(WorkflowClient.class);
         Field clientField = TemporalService.class.getDeclaredField("client");
@@ -177,6 +194,95 @@ class TemporalServiceTest {
 
         assertEquals("WF-tenant1-client1-dup", response.getWorkflowId());
         assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+    }
+
+    @Test
+    void parallelDslModeIsCachedWithSingleHBaseRead() throws Exception {
+        when(workflowDefinitionDao.get("rtd_v2_workflow_14", ConnectionType.HOT)).thenReturn(workflowHB(ExecutionType.PARALLEL));
+        GenericWorkflow workflowStub = mock(GenericWorkflow.class);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(workflowStub);
+
+        for (int i = 0; i < 2; i++) {
+            WorkflowResponse response = temporalService.executeWorkflow(startRequest("WF-parallel-" + i, "14"));
+            assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
+        }
+
+        verify(workflowDefinitionDao, times(1)).get(any(String.class), any(ConnectionType.class));
+        verify(workflowStub, never()).getWorkflowState();
+    }
+
+    @Test
+    void invalidatedAliasEntryReloadsDefinition() throws Exception {
+        when(workflowDefinitionDao.get("rtd_v2_workflow_LATEST", ConnectionType.HOT))
+                .thenReturn(workflowHB(ExecutionType.PARALLEL), workflowHB(null));
+        GenericWorkflow workflowStub = mock(GenericWorkflow.class);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(workflowStub);
+        when(workflowStub.getWorkflowState()).thenReturn(stateFor("WF-alias-2"));
+
+        WorkflowStartRequest first = startRequest("WF-alias-1", "LATEST");
+        temporalService.executeWorkflow(first);
+        assertEquals(WorkflowExecutionMode.ASYNC, first.getWorkflowExecutionMode());
+
+        executionModeCache.invalidate("rtd_v2_workflow_LATEST");
+
+        WorkflowStartRequest second = startRequest("WF-alias-2", "LATEST");
+        temporalService.executeWorkflow(second);
+        assertEquals(WorkflowExecutionMode.SYNC, second.getWorkflowExecutionMode());
+        verify(workflowDefinitionDao, times(2)).get("rtd_v2_workflow_LATEST", ConnectionType.HOT);
+    }
+
+    @Test
+    void loadOverlappingAnInvalidationIsNotCached() throws Exception {
+        // First read returns the pre-update SNAPSHOT, and the update's invalidation lands mid-read
+        when(workflowDefinitionDao.get("rtd_v2_workflow_SNAPSHOT", ConnectionType.HOT))
+                .thenAnswer(invocation -> {
+                    executionModeCache.invalidate("rtd_v2_workflow_SNAPSHOT");
+                    return workflowHB(null);
+                })
+                .thenReturn(workflowHB(ExecutionType.PARALLEL));
+
+        assertEquals(Optional.of(WorkflowExecutionMode.ASYNC),
+                executionModeCache.getParallelMode("rtd_v2_workflow", "SNAPSHOT"));
+        assertEquals(Optional.of(WorkflowExecutionMode.ASYNC),
+                executionModeCache.getParallelMode("rtd_v2_workflow", "SNAPSHOT"));
+        verify(workflowDefinitionDao, times(2)).get("rtd_v2_workflow_SNAPSHOT", ConnectionType.HOT);
+    }
+
+    private WorkflowStartRequest startRequest(String workflowId, String version) {
+        WorkflowStartRequest request = new WorkflowStartRequest();
+        request.setWorkflowId(workflowId);
+        request.setParams(new HashMap<>(Map.of("workflowId", "rtd_v2_workflow", "version", version)));
+        return request;
+    }
+
+    private WorkflowHB workflowHB(ExecutionType executionType) {
+        Workflow workflow = new Workflow();
+        workflow.setExecutionType(executionType);
+        WorkflowHB workflowHB = new WorkflowHB();
+        workflowHB.setWorkflowData(workflow);
+        return workflowHB;
+    }
+
+    @Test
+    void persistedParallelSyncModeWinsOverRequestAsync() throws Exception {
+        GenericWorkflow workflowStub = mock(GenericWorkflow.class);
+        when(mockClient.newWorkflowStub(GenericWorkflow.class, "WF-resume-1")).thenReturn(workflowStub);
+        WorkflowState state = stateFor("WF-resume-1");
+        state.setExecutionType(ExecutionType.PARALLEL);
+        state.setWorkflowExecutionMode(WorkflowExecutionMode.SYNC);
+        when(workflowStub.getWorkflowState()).thenReturn(state);
+
+        WorkflowResumeRequest request = new WorkflowResumeRequest();
+        request.setWorkflowId("WF-resume-1");
+        request.setWorkflowExecutionMode(WorkflowExecutionMode.ASYNC);
+        temporalService.resumeWorkflow(request);
+
+        // SYNC path: the signal goes through the Redis subscription, not a direct signal
+        verify(redisPubSubService).subscribeAndExecute(org.mockito.ArgumentMatchers.eq("WF-resume-1"), any(),
+                org.mockito.ArgumentMatchers.eq(TemporalService.RESUME));
+        verify(workflowStub, never()).resumeWorkflow(request);
     }
 
     @SuppressWarnings("unchecked")

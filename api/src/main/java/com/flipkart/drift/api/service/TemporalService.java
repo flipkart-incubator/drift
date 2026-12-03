@@ -4,11 +4,9 @@ import com.flipkart.drift.api.config.DriftConfiguration;
 import com.flipkart.drift.api.config.RedisConfiguration;
 import com.flipkart.drift.api.exception.ApiException;
 import com.flipkart.drift.api.filters.RequestThreadContext;
-import com.flipkart.drift.api.service.builder.WorkflowDefinitionService;
 import com.flipkart.drift.api.service.idempotency.IdempotencyMetrics;
 import com.flipkart.drift.api.service.utils.Utility;
 import com.flipkart.drift.commons.model.enums.ExecutionType;
-import com.flipkart.drift.commons.model.node.Workflow;
 import com.flipkart.drift.commons.model.temporal.WorkflowState;
 import com.flipkart.drift.sdk.model.enums.WorkflowExecutionMode;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
@@ -36,6 +34,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import javax.ws.rs.core.Response;
 import java.time.Duration;
+import java.util.Optional;
 
 import static com.flipkart.drift.commons.utils.Constants.Workflow.WORKFLOW_EXCEPTION;
 
@@ -50,7 +49,7 @@ public class TemporalService {
     private final Utility utility;
     private final DriftConfiguration driftConfiguration;
     private final IdempotencyMetrics idempotencyMetrics;
-    private final WorkflowDefinitionService workflowDefinitionService;
+    private final ExecutionModeCache executionModeCache;
 
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String VERSION_PARAM = "version";
@@ -60,7 +59,7 @@ public class TemporalService {
                            DriftConfiguration driftConfiguration,
                            Utility utility,
                            IdempotencyMetrics idempotencyMetrics,
-                           WorkflowDefinitionService workflowDefinitionService) {
+                           ExecutionModeCache executionModeCache) {
         this.stubsOptions = WorkflowServiceStubsOptions
                 .newBuilder()
                 .setTarget(driftConfiguration.getTemporalFrontEnd())
@@ -71,7 +70,7 @@ public class TemporalService {
         this.utility = utility;
         this.driftConfiguration = driftConfiguration;
         this.idempotencyMetrics = idempotencyMetrics;
-        this.workflowDefinitionService = workflowDefinitionService;
+        this.executionModeCache = executionModeCache;
     }
 
     public WorkflowResponse startWorkflow(WorkflowStartRequest workflowStartRequest) {
@@ -280,11 +279,9 @@ public class TemporalService {
     }
 
     private WorkflowExecutionMode resolveStartExecutionMode(WorkflowStartRequest request) {
-        Workflow workflow = loadWorkflowForRequest(request);
-        if (workflow != null && workflow.isParallel()) {
-            return workflow.getWorkflowExecutionMode() != null
-                    ? workflow.getWorkflowExecutionMode()
-                    : WorkflowExecutionMode.ASYNC;
+        Optional<WorkflowExecutionMode> parallelMode = loadParallelModeForRequest(request);
+        if (parallelMode.isPresent()) {
+            return parallelMode.get();
         }
         return request.getWorkflowExecutionMode() != null
                 ? request.getWorkflowExecutionMode()
@@ -306,19 +303,15 @@ public class TemporalService {
                 : WorkflowExecutionMode.SYNC;
     }
 
-    private Workflow loadWorkflowForRequest(WorkflowStartRequest request) {
-        try {
-            if (request.getParams() != null) {
-                Object wfId = request.getParams().get(WORKFLOW_ID_PARAM);
-                Object version = request.getParams().get(VERSION_PARAM);
-                if (wfId != null && version != null) {
-                    return workflowDefinitionService.getWorkflowById(
-                            wfId.toString(), version.toString(), true);
-                }
-            }
-        } catch (Exception e) {
-            log.debug("Could not pre-load workflow DSL for execution mode: {}", e.getMessage());
+    private Optional<WorkflowExecutionMode> loadParallelModeForRequest(WorkflowStartRequest request) {
+        if (request.getParams() == null) {
+            return Optional.empty();
         }
-        return null;
+        Object wfId = request.getParams().get(WORKFLOW_ID_PARAM);
+        Object version = request.getParams().get(VERSION_PARAM);
+        if (wfId == null || version == null) {
+            return Optional.empty();
+        }
+        return executionModeCache.getParallelMode(wfId.toString(), version.toString());
     }
 }

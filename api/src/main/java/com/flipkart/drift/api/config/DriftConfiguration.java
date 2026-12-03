@@ -19,6 +19,8 @@ public class DriftConfiguration extends Configuration {
     private RedisConfiguration redisConfiguration;
     @Valid
     private IdempotencyConfig idempotencyConfig;
+    @Valid
+    private ExecutionModeCacheConfig executionModeCacheConfig = new ExecutionModeCacheConfig();
     @NotNull
     private ExecutorServiceConfig cacheRefreshExecutorServiceConfig;
     @NotNull
