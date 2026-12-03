@@ -29,10 +29,11 @@ public class ActivityDefaultsConfig {
     @JsonProperty("defaultTimeoutSeconds")
     private int defaultTimeoutSeconds = 10;
 
-    // WorkflowContextManagerActivity (HBase persist/resume/disconnected-node): short bound so a hung client call retries instead of blocking
+    // WorkflowContextManagerActivity (HBase persist/resume/disconnected-node). Defaults match the previous
+    // OptionsStore.activityOptions (30m, 3 attempts; 1s->20s backoff via NodeRetryConfig defaults).
     @JsonProperty("contextTimeoutSeconds")
-    private int contextTimeoutSeconds = 15;
+    private int contextTimeoutSeconds = 30 * 60;
 
     @JsonProperty("contextMaxAttempts")
-    private int contextMaxAttempts = 5;
+    private int contextMaxAttempts = 3;
 }

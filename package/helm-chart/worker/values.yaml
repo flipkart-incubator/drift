@@ -126,8 +126,8 @@ configFiles:
       maxWorkflowThreadCount: 800
 
     activityDefaults:
-      contextTimeoutSeconds: 15
-      contextMaxAttempts: 5
+      contextTimeoutSeconds: 1800
+      contextMaxAttempts: 3
 
     hadoopUserName: ${HADOOP_USERNAME}
     hadoopLoginUser: ${HADOOP_LOGIN_USER}
