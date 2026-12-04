@@ -62,7 +62,7 @@ jobs:
         run: mvn -B package 
 
       - name: Build and publish to Maven Central (with GPG signing)
-        run: mvn -B deploy -s $GITHUB_WORKSPACE/settings.xml
+        run: mvn -B deploy -Prelease -s $GITHUB_WORKSPACE/settings.xml
         env:
           GPG_PASSPHRASE: ${{ secrets.FOSS_GPG_PASSPHRASE }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.FOSS_GPG_PASSPHRASE }} # Setting both as of now.
