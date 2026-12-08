@@ -25,12 +25,15 @@ import io.temporal.api.enums.v1.WorkflowExecutionStatus;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
 import io.temporal.api.workflow.v1.WorkflowExecutionInfo;
 import io.temporal.api.workflowservice.v1.DescribeWorkflowExecutionResponse;
+import io.temporal.api.workflowservice.v1.GetSystemInfoResponse;
 import io.temporal.api.workflowservice.v1.WorkflowServiceGrpc;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowClientOptions;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.client.WorkflowOptions;
+import io.temporal.serviceclient.RpcRetryOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
+import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -234,13 +237,58 @@ class TemporalServiceTest {
                 .when(startingStub).startWorkflow(request);
         when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
                 any(WorkflowOptions.class))).thenReturn(startingStub);
-        when(mockDescribe().describeWorkflowExecution(any())).thenThrow(new StatusRuntimeException(Status.NOT_FOUND));
+        WorkflowServiceGrpc.WorkflowServiceBlockingStub describeStub = mockDescribe();
+        when(describeStub.describeWorkflowExecution(any())).thenThrow(new StatusRuntimeException(Status.NOT_FOUND));
 
         WorkflowResponse response = temporalService.executeWorkflow(request);
 
         assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
         assertFalse(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+        verify(describeStub, times(1)).describeWorkflowExecution(any());
         verify(startingStub, times(2)).startWorkflow(request);
+    }
+
+    @Test
+    void asyncAlreadyStartedRetriesTransientDescribeFailure() {
+        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-flaky");
+        GenericWorkflow startingStub = mock(GenericWorkflow.class);
+        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-flaky");
+        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-flaky")).when(startingStub).startWorkflow(request);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(startingStub);
+        WorkflowServiceGrpc.WorkflowServiceBlockingStub describeStub = mockDescribe();
+        when(describeStub.describeWorkflowExecution(any()))
+                .thenThrow(new StatusRuntimeException(Status.UNAVAILABLE))
+                .thenReturn(DescribeWorkflowExecutionResponse.newBuilder()
+                        .setWorkflowExecutionInfo(WorkflowExecutionInfo.newBuilder()
+                                .setStatus(WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_RUNNING))
+                        .build());
+
+        WorkflowResponse response = temporalService.executeWorkflow(request);
+
+        assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
+        assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+        verify(describeStub, times(2)).describeWorkflowExecution(any());
+        verify(startingStub, times(1)).startWorkflow(request);
+    }
+
+    @Test
+    void asyncAlreadyStartedPersistentDescribeFailureDoesNotRestart() {
+        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-down");
+        GenericWorkflow startingStub = mock(GenericWorkflow.class);
+        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-down");
+        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-down")).when(startingStub).startWorkflow(request);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(startingStub);
+        WorkflowServiceGrpc.WorkflowServiceBlockingStub describeStub = mockDescribe();
+        when(describeStub.describeWorkflowExecution(any())).thenThrow(new StatusRuntimeException(Status.UNAVAILABLE));
+
+        StatusRuntimeException thrown = org.junit.jupiter.api.Assertions.assertThrows(StatusRuntimeException.class,
+                () -> temporalService.executeWorkflow(request));
+
+        assertEquals(Status.Code.UNAVAILABLE, thrown.getStatus().getCode());
+        verify(describeStub, times(4)).describeWorkflowExecution(any());
+        verify(startingStub, times(1)).startWorkflow(request);
     }
 
     private WorkflowStartRequest asyncRequest(String workflowId) {
@@ -263,6 +311,14 @@ class TemporalServiceTest {
         when(mockClient.getOptions()).thenReturn(WorkflowClientOptions.newBuilder().validateAndBuildWithDefaults());
         when(mockClient.getWorkflowServiceStubs()).thenReturn(serviceStubs);
         when(serviceStubs.blockingStub()).thenReturn(blockingStub);
+        when(serviceStubs.getServerCapabilities()).thenReturn(GetSystemInfoResponse.Capabilities::getDefaultInstance);
+        // 1ms backoff keeps the retry tests fast; production uses the stubs' configured intervals
+        when(serviceStubs.getOptions()).thenReturn(WorkflowServiceStubsOptions.newBuilder()
+                .setRpcRetryOptions(RpcRetryOptions.newBuilder()
+                        .setInitialInterval(Duration.ofMillis(1))
+                        .setCongestionInitialInterval(Duration.ofMillis(1))
+                        .validateBuildWithDefaults())
+                .validateAndBuildWithDefaults());
         return blockingStub;
     }
 

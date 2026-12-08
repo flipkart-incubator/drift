@@ -32,6 +32,8 @@ import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowQueryException;
 import io.temporal.client.WorkflowStub;
+import io.temporal.internal.retryer.GrpcRetryer;
+import io.temporal.serviceclient.RpcRetryOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
 import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import lombok.extern.slf4j.Slf4j;
@@ -58,6 +60,9 @@ public class TemporalService {
 
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String VERSION_PARAM = "version";
+    // Describe retries with the SDK's own policy (GrpcRetryer, as the replaced query did), capped so a
+    // duplicate start cannot hold a request thread for the SDK's full one-minute retry expiration.
+    private static final int DESCRIBE_MAX_ATTEMPTS = 4;
 
     @Inject
     public TemporalService(RedisPubSubService redisPubSubService,
@@ -298,11 +303,17 @@ public class TemporalService {
                 .setNamespace(client.getOptions().getNamespace())
                 .setExecution(execution)
                 .build();
+        WorkflowServiceStubs stubs = client.getWorkflowServiceStubs();
+        RpcRetryOptions retryOptions = RpcRetryOptions.newBuilder(stubs.getOptions().getRpcRetryOptions())
+                .setMaximumAttempts(DESCRIBE_MAX_ATTEMPTS)
+                .validateBuildWithDefaults();
         try {
-            WorkflowExecutionStatus status = client.getWorkflowServiceStubs().blockingStub()
-                    .describeWorkflowExecution(request)
-                    .getWorkflowExecutionInfo()
-                    .getStatus();
+            WorkflowExecutionStatus status = new GrpcRetryer(stubs.getServerCapabilities()).retryWithResult(
+                    () -> stubs.blockingStub()
+                            .describeWorkflowExecution(request)
+                            .getWorkflowExecutionInfo()
+                            .getStatus(),
+                    new GrpcRetryer.GrpcRetryerOptions(retryOptions, null));
             return WorkflowResponse.builder()
                     .workflowId(workflowId)
                     .workflowStatus(toWorkflowStatus(status))
