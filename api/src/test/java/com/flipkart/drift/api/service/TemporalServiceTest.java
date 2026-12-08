@@ -274,6 +274,7 @@ class TemporalServiceTest {
 
     @Test
     void asyncAlreadyStartedPersistentDescribeFailureDoesNotRestart() {
+        configuration.setIdempotentDescribeMaxAttempts(3);
         RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-down");
         GenericWorkflow startingStub = mock(GenericWorkflow.class);
         WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-down");
@@ -287,7 +288,7 @@ class TemporalServiceTest {
                 () -> temporalService.executeWorkflow(request));
 
         assertEquals(Status.Code.UNAVAILABLE, thrown.getStatus().getCode());
-        verify(describeStub, times(4)).describeWorkflowExecution(any());
+        verify(describeStub, times(3)).describeWorkflowExecution(any());
         verify(startingStub, times(1)).startWorkflow(request);
     }
 

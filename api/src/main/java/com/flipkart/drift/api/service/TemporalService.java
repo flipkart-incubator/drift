@@ -60,9 +60,6 @@ public class TemporalService {
 
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String VERSION_PARAM = "version";
-    // Describe retries with the SDK's own policy (GrpcRetryer, as the replaced query did), capped so a
-    // duplicate start cannot hold a request thread for the SDK's full one-minute retry expiration.
-    private static final int DESCRIBE_MAX_ATTEMPTS = 4;
 
     @Inject
     public TemporalService(RedisPubSubService redisPubSubService,
@@ -303,9 +300,11 @@ public class TemporalService {
                 .setNamespace(client.getOptions().getNamespace())
                 .setExecution(execution)
                 .build();
+        // Retried with the SDK's own policy (GrpcRetryer, as the replaced query was), capped so a duplicate
+        // start cannot hold a request thread for the SDK's full one-minute retry expiration.
         WorkflowServiceStubs stubs = client.getWorkflowServiceStubs();
         RpcRetryOptions retryOptions = RpcRetryOptions.newBuilder(stubs.getOptions().getRpcRetryOptions())
-                .setMaximumAttempts(DESCRIBE_MAX_ATTEMPTS)
+                .setMaximumAttempts(driftConfiguration.getIdempotentDescribeMaxAttempts())
                 .validateBuildWithDefaults();
         try {
             WorkflowExecutionStatus status = new GrpcRetryer(stubs.getServerCapabilities()).retryWithResult(
