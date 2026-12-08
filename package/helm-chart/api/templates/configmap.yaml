@@ -62,6 +62,8 @@ data:
 
     # Workflow execution timeout in minutes; "0" disables the timeout
     workflowExecutionTimeoutMinutes: {{ .Values.env.WORKFLOW_EXECUTION_TIMEOUT_MINUTES | default "1440" }}
+    # Max describe attempts (incl. the first) for an idempotent ASYNC duplicate start
+    idempotentDescribeMaxAttempts: {{ .Values.env.IDEMPOTENT_DESCRIBE_MAX_ATTEMPTS | default "4" }}
     
     hadoopUserName: {{ .Values.env.HADOOP_USERNAME }}
     

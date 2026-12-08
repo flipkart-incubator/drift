@@ -12,6 +12,7 @@ import com.flipkart.drift.api.service.TemporalService;
 import com.flipkart.drift.api.service.idempotency.IdempotencyMetrics;
 import com.flipkart.drift.api.service.utils.IdempotencyKeyResolver;
 import com.flipkart.drift.api.service.utils.Utility;
+import com.flipkart.drift.sdk.model.enums.WorkflowExecutionMode;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
 import com.flipkart.drift.sdk.model.request.WorkflowStartRequest;
 import com.flipkart.drift.sdk.model.response.WorkflowResponse;
@@ -162,6 +163,25 @@ class BusinessKeyIdempotencyIT {
         assertEquals(first.getWorkflowId(), second.getWorkflowId());
         assertFalse(firstReplay);
         assertTrue(secondReplay);
+    }
+
+    @Test
+    void asyncDuplicateOfClosedWorkflowResolvesTemporalStatusViaDescribe() {
+        resolveIdempotencyHeader("tenant1", "client1", "order-async-dup-1");
+        WorkflowStartRequest request = new WorkflowStartRequest();
+        request.setWorkflowExecutionMode(WorkflowExecutionMode.ASYNC);
+        WorkflowResponse first = temporalService.startWorkflow(request);
+        assertEquals(WorkflowStatus.RUNNING, first.getWorkflowStatus());
+        testEnv.getWorkflowClient().newUntypedWorkflowStub(first.getWorkflowId()).getResult(Void.class);
+
+        resolveIdempotencyHeader("tenant1", "client1", "order-async-dup-1");
+        WorkflowStartRequest duplicate = new WorkflowStartRequest();
+        duplicate.setWorkflowExecutionMode(WorkflowExecutionMode.ASYNC);
+        WorkflowResponse second = temporalService.startWorkflow(duplicate);
+
+        assertEquals(first.getWorkflowId(), second.getWorkflowId());
+        assertEquals(WorkflowStatus.COMPLETED, second.getWorkflowStatus());
+        assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
     }
 
     @Test

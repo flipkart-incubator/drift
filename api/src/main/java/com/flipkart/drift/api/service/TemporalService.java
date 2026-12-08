@@ -19,7 +19,12 @@ import com.flipkart.drift.sdk.model.response.WorkflowResponse;
 import com.flipkart.drift.sdk.model.response.WorkflowUtilityResponse;
 import com.flipkart.drift.workflows.GenericWorkflow;
 import com.google.inject.Inject;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.temporal.api.common.v1.WorkflowExecution;
+import io.temporal.api.enums.v1.WorkflowExecutionStatus;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
+import io.temporal.api.workflowservice.v1.DescribeWorkflowExecutionRequest;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowException;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
@@ -27,6 +32,8 @@ import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowQueryException;
 import io.temporal.client.WorkflowStub;
+import io.temporal.internal.retryer.GrpcRetryer;
+import io.temporal.serviceclient.RpcRetryOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
 import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import lombok.extern.slf4j.Slf4j;
@@ -136,7 +143,7 @@ public class TemporalService {
                 return buildResponseAndReturn(workflow);
             }
         } catch (WorkflowExecutionAlreadyStarted e) {
-            return resolveAlreadyStartedWorkflow(workflowStartRequest, allowPurgeRetry);
+            return resolveAlreadyStartedWorkflow(workflowStartRequest, executionMode, allowPurgeRetry);
         } catch (ApiException e) {
             throw e;
         } catch (WorkflowNotFoundException e) {
@@ -151,6 +158,7 @@ public class TemporalService {
     }
 
     private WorkflowResponse resolveAlreadyStartedWorkflow(WorkflowStartRequest workflowStartRequest,
+                                                            WorkflowExecutionMode executionMode,
                                                             boolean allowPurgeRetry) {
         String workflowId = workflowStartRequest.getWorkflowId();
         String tenant = RequestThreadContext.get().getTenant();
@@ -158,8 +166,11 @@ public class TemporalService {
         log.info("Workflow already started for idempotent wfId={}", workflowId);
         idempotencyMetrics.alreadyStarted(tenant, clientId);
         try {
-            GenericWorkflow existing = client.newWorkflowStub(GenericWorkflow.class, workflowId);
-            WorkflowResponse response = buildResponseAndReturn(existing);
+            // ASYNC callers only get workflowId + status on a fresh start, so a describe suffices; SYNC
+            // callers expect view/disposition, which only the getWorkflowState query can provide.
+            WorkflowResponse response = executionMode == WorkflowExecutionMode.ASYNC
+                    ? describeExistingWorkflow(workflowId)
+                    : buildResponseAndReturn(client.newWorkflowStub(GenericWorkflow.class, workflowId));
             RequestThreadContext.get().setResolvedFromExistingWorkflow(true);
             return response;
         } catch (WorkflowNotFoundException | WorkflowQueryException notFound) {
@@ -276,6 +287,57 @@ public class TemporalService {
                 .workflowStatus(workflowState.getStatus())
                 .view(view)
                 .build();
+    }
+
+    /**
+     * Answered by the history service alone. The getWorkflowState query instead needs a worker, which
+     * replays the full event history for any workflow not in its cache (always the case once closed).
+     * Status is Temporal's execution status, so WAITING/SIDELINED read as RUNNING.
+     */
+    private WorkflowResponse describeExistingWorkflow(String workflowId) {
+        WorkflowExecution execution = WorkflowExecution.newBuilder().setWorkflowId(workflowId).build();
+        DescribeWorkflowExecutionRequest request = DescribeWorkflowExecutionRequest.newBuilder()
+                .setNamespace(client.getOptions().getNamespace())
+                .setExecution(execution)
+                .build();
+        // Retried with the SDK's own policy (GrpcRetryer, as the replaced query was), capped so a duplicate
+        // start cannot hold a request thread for the SDK's full one-minute retry expiration.
+        WorkflowServiceStubs stubs = client.getWorkflowServiceStubs();
+        RpcRetryOptions retryOptions = RpcRetryOptions.newBuilder(stubs.getOptions().getRpcRetryOptions())
+                .setMaximumAttempts(driftConfiguration.getIdempotentDescribeMaxAttempts())
+                .validateBuildWithDefaults();
+        try {
+            WorkflowExecutionStatus status = new GrpcRetryer(stubs.getServerCapabilities()).retryWithResult(
+                    () -> stubs.blockingStub()
+                            .describeWorkflowExecution(request)
+                            .getWorkflowExecutionInfo()
+                            .getStatus(),
+                    new GrpcRetryer.GrpcRetryerOptions(retryOptions, null));
+            return WorkflowResponse.builder()
+                    .workflowId(workflowId)
+                    .workflowStatus(toWorkflowStatus(status))
+                    .build();
+        } catch (StatusRuntimeException e) {
+            if (e.getStatus().getCode() == Status.Code.NOT_FOUND) {
+                throw new WorkflowNotFoundException(execution, null, e);
+            }
+            throw e;
+        }
+    }
+
+    private static WorkflowStatus toWorkflowStatus(WorkflowExecutionStatus status) {
+        switch (status) {
+            case WORKFLOW_EXECUTION_STATUS_COMPLETED:
+                return WorkflowStatus.COMPLETED;
+            case WORKFLOW_EXECUTION_STATUS_FAILED:
+            case WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+                return WorkflowStatus.FAILED;
+            case WORKFLOW_EXECUTION_STATUS_TERMINATED:
+            case WORKFLOW_EXECUTION_STATUS_CANCELED:
+                return WorkflowStatus.TERMINATED;
+            default:
+                return WorkflowStatus.RUNNING;
+        }
     }
 
     private WorkflowExecutionMode resolveStartExecutionMode(WorkflowStartRequest request) {

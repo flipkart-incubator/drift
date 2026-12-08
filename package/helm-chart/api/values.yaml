@@ -40,6 +40,8 @@ env:
   # Start-path DSL execution-mode cache; alias versions (LATEST/ACTIVE) on other API pods can lag a publish by up to the TTL
   EXECUTION_MODE_CACHE_TTL_MINUTES: "60"
   EXECUTION_MODE_CACHE_MAX_ENTRIES: "1000"
+  # Max describe attempts for an idempotent ASYNC duplicate start (transient gRPC errors only)
+  IDEMPOTENT_DESCRIBE_MAX_ATTEMPTS: "4"
   HADOOP_USERNAME: "your-hadoop-username"
   HADOOP_LOGIN_USER: "your-hadoop-login-user"
   ZOOKEEPER_QUORUM_HOT: "your-zookeeper-quorum"
