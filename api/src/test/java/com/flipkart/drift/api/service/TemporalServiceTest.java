@@ -18,11 +18,19 @@ import com.flipkart.drift.sdk.model.request.WorkflowResumeRequest;
 import com.flipkart.drift.sdk.model.request.WorkflowStartRequest;
 import com.flipkart.drift.sdk.model.response.WorkflowResponse;
 import com.flipkart.drift.workflows.GenericWorkflow;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
 import io.temporal.api.common.v1.WorkflowExecution;
+import io.temporal.api.enums.v1.WorkflowExecutionStatus;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
+import io.temporal.api.workflow.v1.WorkflowExecutionInfo;
+import io.temporal.api.workflowservice.v1.DescribeWorkflowExecutionResponse;
+import io.temporal.api.workflowservice.v1.WorkflowServiceGrpc;
 import io.temporal.client.WorkflowClient;
+import io.temporal.client.WorkflowClientOptions;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
 import io.temporal.client.WorkflowOptions;
+import io.temporal.serviceclient.WorkflowServiceStubs;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -194,6 +202,68 @@ class TemporalServiceTest {
 
         assertEquals("WF-tenant1-client1-dup", response.getWorkflowId());
         assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+    }
+
+    @Test
+    void asyncAlreadyStartedResolvesViaDescribeWithoutQuery() {
+        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-async");
+        GenericWorkflow startingStub = mock(GenericWorkflow.class);
+        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-async");
+        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-async")).when(startingStub).startWorkflow(request);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(startingStub);
+        when(mockDescribe().describeWorkflowExecution(any())).thenReturn(DescribeWorkflowExecutionResponse.newBuilder()
+                .setWorkflowExecutionInfo(WorkflowExecutionInfo.newBuilder()
+                        .setStatus(WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_COMPLETED))
+                .build());
+
+        WorkflowResponse response = temporalService.executeWorkflow(request);
+
+        assertEquals("WF-tenant1-client1-async", response.getWorkflowId());
+        assertEquals(WorkflowStatus.COMPLETED, response.getWorkflowStatus());
+        assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+        verify(mockClient, never()).newWorkflowStub(GenericWorkflow.class, "WF-tenant1-client1-async");
+    }
+
+    @Test
+    void asyncAlreadyStartedWithPurgedHistoryRetriesStart() {
+        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-purged");
+        GenericWorkflow startingStub = mock(GenericWorkflow.class);
+        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-purged");
+        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-purged")).doNothing()
+                .when(startingStub).startWorkflow(request);
+        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
+                any(WorkflowOptions.class))).thenReturn(startingStub);
+        when(mockDescribe().describeWorkflowExecution(any())).thenThrow(new StatusRuntimeException(Status.NOT_FOUND));
+
+        WorkflowResponse response = temporalService.executeWorkflow(request);
+
+        assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
+        assertFalse(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+        verify(startingStub, times(2)).startWorkflow(request);
+    }
+
+    private WorkflowStartRequest asyncRequest(String workflowId) {
+        RequestThreadContext.get().setTenant("tenant1");
+        RequestThreadContext.get().setClientId("client1");
+        WorkflowStartRequest request = new WorkflowStartRequest();
+        request.setWorkflowId(workflowId);
+        request.setWorkflowExecutionMode(WorkflowExecutionMode.ASYNC);
+        return request;
+    }
+
+    private WorkflowExecutionAlreadyStarted alreadyStarted(String workflowId) {
+        return new WorkflowExecutionAlreadyStarted(
+                WorkflowExecution.newBuilder().setWorkflowId(workflowId).build(), "GenericWorkflow", null);
+    }
+
+    private WorkflowServiceGrpc.WorkflowServiceBlockingStub mockDescribe() {
+        WorkflowServiceStubs serviceStubs = mock(WorkflowServiceStubs.class);
+        WorkflowServiceGrpc.WorkflowServiceBlockingStub blockingStub = mock(WorkflowServiceGrpc.WorkflowServiceBlockingStub.class);
+        when(mockClient.getOptions()).thenReturn(WorkflowClientOptions.newBuilder().validateAndBuildWithDefaults());
+        when(mockClient.getWorkflowServiceStubs()).thenReturn(serviceStubs);
+        when(serviceStubs.blockingStub()).thenReturn(blockingStub);
+        return blockingStub;
     }
 
     @Test
