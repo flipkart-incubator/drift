@@ -16,6 +16,8 @@ spec:
 {{- end }}
   template:
     metadata:
+      annotations:
+        authn.fcp/fcp-authn-enabled: {{ .Values.authn.fcpAuthnEnabled | quote }}
       labels:
 {{- range $key, $val := .Values.labels }}
         {{ $key }}: {{ $val | quote }}

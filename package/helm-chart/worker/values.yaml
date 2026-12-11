@@ -49,12 +49,19 @@ env:
   AB_CLIENT_SECRET_KEY: "your-ab-client-secret"
   AUTH_CLIENT_NAME: "your-auth-client-name"
   AUTH_CLIENT_URL: "https://your-auth-service.com/"
-  AUTH_CLIENT_SECRET: "your-auth-client-secret"
+  # MI (Machine Identity): leave blank / omit in K8s. AuthN uses projected ServiceAccount token via sidecar.
+  # Keep a value only for local/dev fallback with AuthTokenService.init(url, id, secret).
+  AUTH_CLIENT_SECRET: ""
 
 jvm:
   heapSize:
     xms: "1g"
     xmx: "1g"
+
+# Enables AuthN MI sidecar injection (authn.fcp/fcp-authn-enabled on the pod).
+# Consuming charts (e.g. elixir-worker) must set the same annotation if they do not use this chart.
+authn:
+  fcpAuthnEnabled: "true"
 
 # Config files - each config is in its own section for easy management
 # These are clean, human-readable configuration files
@@ -137,6 +144,7 @@ configFiles:
     # Authentication Configuration. Add properties as required by your auth implementation
     auth.client.name=${AUTH_CLIENT_NAME}
     auth.client.url=${AUTH_CLIENT_URL}
+    # Optional under MI — blank means AuthTokenService.init(url, clientId)
     auth.client.secret=${AUTH_CLIENT_SECRET}
 
   # HBase configuration (hbase.properties)

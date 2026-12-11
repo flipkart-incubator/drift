@@ -24,14 +24,21 @@ public class FlipkartTokenProvider implements TokenProvider {
             String clientId = DynamicProperty.getInstance("auth.client.name").getString();
             String clientSecret = DynamicProperty.getInstance("auth.client.secret").getString();
 
-            if (clientUrl == null || clientId == null || clientSecret == null) {
-                log.error("Missing required authentication configuration: auth.client.url, auth.client.name, or auth.client.secret");
+            // MI needs only url + clientId; clientSecret is optional
+            if (clientUrl == null || clientId == null) {
+                log.error("Missing required authentication configuration: auth.client.url or auth.client.name");
                 throw new RuntimeException("Missing authentication configuration");
             }
 
             log.info("Initializing Flipkart AuthTokenService with clientUrl: {}, clientId: {}", clientUrl, clientId);
-            
-            AuthTokenService.init(clientUrl, clientId, clientSecret);
+
+            // MI: no secret. Optional secret path only for fallback.
+            if (hasExplicitClientSecret(clientSecret)) {
+                AuthTokenService.init(clientUrl, clientId, clientSecret);
+            } else {
+                AuthTokenService.init(clientUrl, clientId);
+            }
+
             tokenService = AuthTokenService.getInstance();
             
             log.info("Flipkart AuthTokenService initialized successfully");
@@ -60,6 +67,15 @@ public class FlipkartTokenProvider implements TokenProvider {
     @Override
     public boolean isInitialized() {
         return tokenService != null && tokenService.isInitialized();
+    }
+
+    private static boolean hasExplicitClientSecret(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        String v = value.trim();
+        return !v.equals("${AUTH_CLIENT_SECRET}")
+                && !v.equals("${env:AUTH_CLIENT_SECRET}");
     }
 }
 
