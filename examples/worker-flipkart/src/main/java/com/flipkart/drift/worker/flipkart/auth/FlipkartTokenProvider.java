@@ -24,14 +24,21 @@ public class FlipkartTokenProvider implements TokenProvider {
             String clientId = DynamicProperty.getInstance("auth.client.name").getString();
             String clientSecret = DynamicProperty.getInstance("auth.client.secret").getString();
 
-            if (clientUrl == null || clientId == null || clientSecret == null) {
-                log.error("Missing required authentication configuration: auth.client.url, auth.client.name, or auth.client.secret");
+            // MI needs only url + clientId; clientSecret is optional
+            if (clientUrl == null || clientId == null) {
+                log.error("Missing required authentication configuration: auth.client.url or auth.client.name");
                 throw new RuntimeException("Missing authentication configuration");
             }
 
             log.info("Initializing Flipkart AuthTokenService with clientUrl: {}, clientId: {}", clientUrl, clientId);
-            
-            AuthTokenService.init(clientUrl, clientId, clientSecret);
+
+            // MI: no secret. Optional secret path only for fallback.
+            if (clientSecret == null || clientSecret.isBlank()) {
+                AuthTokenService.init(clientUrl, clientId);
+            } else {
+                AuthTokenService.init(clientUrl, clientId, clientSecret);
+            }
+
             tokenService = AuthTokenService.getInstance();
             
             log.info("Flipkart AuthTokenService initialized successfully");
