@@ -33,10 +33,10 @@ public class FlipkartTokenProvider implements TokenProvider {
             log.info("Initializing Flipkart AuthTokenService with clientUrl: {}, clientId: {}", clientUrl, clientId);
 
             // MI: no secret. Optional secret path only for fallback.
-            if (clientSecret == null || clientSecret.isBlank()) {
-                AuthTokenService.init(clientUrl, clientId);
-            } else {
+            if (hasExplicitClientSecret(clientSecret)) {
                 AuthTokenService.init(clientUrl, clientId, clientSecret);
+            } else {
+                AuthTokenService.init(clientUrl, clientId);
             }
 
             tokenService = AuthTokenService.getInstance();
@@ -67,6 +67,15 @@ public class FlipkartTokenProvider implements TokenProvider {
     @Override
     public boolean isInitialized() {
         return tokenService != null && tokenService.isInitialized();
+    }
+
+    private static boolean hasExplicitClientSecret(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        String v = value.trim();
+        return !v.equals("${AUTH_CLIENT_SECRET}")
+                && !v.equals("${env:AUTH_CLIENT_SECRET}");
     }
 }
 
