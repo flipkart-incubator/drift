@@ -35,6 +35,7 @@ public class FetchWorkflowActivityImpl implements FetchWorkflowActivity {
     @Override
     public Workflow fetchWorkflow(String workflowId,
                                   String version, String tenant) {
+        log.debug("Fetching workflow definition workflowId={} version={} tenant={}", workflowId, version, tenant);
         Workflow workflow =  workflowCache.get(workflowId, version,
                 tenant).get();
 
@@ -43,6 +44,8 @@ public class FetchWorkflowActivityImpl implements FetchWorkflowActivity {
             NodeDefinition nodeDefinition = nodeDefinitionCache.get(v.getResourceId(), v.getResourceVersion(),
                     tenant).get();
             v.setNodeDefinition(nodeDefinition);
+            log.debug("Resolved node definition state={} resourceId={} requestedVersion={} resolvedVersion={}", k,
+                    v.getResourceId(), v.getResourceVersion(), nodeDefinition.getVersion());
         });
         return workflow;
     }
@@ -69,6 +72,7 @@ public class FetchWorkflowActivityImpl implements FetchWorkflowActivity {
             Object workflowId = params.get(WORKFLOW_ID);
             Object version = params.get(VERSION);
             if (workflowId != null && version != null) {
+                log.debug("Resolving workflow from params workflowId={} version={} tenant={}", workflowId, version, tenant);
                 return fetchWorkflow(workflowId.toString(), version.toString(), tenant);
             }
         }
@@ -91,6 +95,7 @@ public class FetchWorkflowActivityImpl implements FetchWorkflowActivity {
         }
         
         boolean isAEnabled = issueWorkflowMapping.isAbEnabled();
+        log.debug("Resolved issue mapping issueId={} mapping={} abEnabled={}", issueId, issueWorkflowMapping, isAEnabled);
         if (!isAEnabled) {
             return fetchWorkflow(issueWorkflowMapping.getWorkflowId(), issueWorkflowMapping.getDefaultVersion(), tenant);
         }
@@ -98,6 +103,7 @@ public class FetchWorkflowActivityImpl implements FetchWorkflowActivity {
         if (abRequestMapping == null) {
             throw Activity.wrap(new RuntimeException("No workflow mapping found for issue id when AB is enabled: " + issueId));
         }
+        log.debug("AB workflow mapping issueId={} mapping={}", issueId, abRequestMapping);
         return fetchWorkflow(abRequestMapping.get(WORKFLOW_ID), abRequestMapping.get(VERSION), tenant);
     }
 

@@ -7,6 +7,11 @@ server:
     - type: http
       port: 7201
 
+logging:
+  level: INFO
+  loggers:
+    com.flipkart.drift: ${DRIFT_LOG_LEVEL:-INFO}
+
 redisConfiguration:
   password: ${REDIS_PASSWORD}
   master: ${REDIS_MASTER}

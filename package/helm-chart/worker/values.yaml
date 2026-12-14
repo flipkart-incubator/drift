@@ -27,6 +27,7 @@ resources:
     cpu: 2
 
 env:
+  DRIFT_LOG_LEVEL: "INFO"
   REDIS_PASSWORD: "your-redis-password"
   REDIS_MASTER: "your-redis-master"
   REDIS_SENTINELS: "your-redis-sentinel:26379"
@@ -76,6 +77,11 @@ configFiles:
       adminConnectors:
         - type: http
           port: 5601
+
+    logging:
+      level: INFO
+      loggers:
+        com.flipkart.drift: ${DRIFT_LOG_LEVEL:-INFO}
     
     redisConfiguration:
       password: ${REDIS_PASSWORD}

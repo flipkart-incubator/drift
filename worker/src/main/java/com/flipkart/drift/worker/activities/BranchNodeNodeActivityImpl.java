@@ -33,6 +33,8 @@ public class BranchNodeNodeActivityImpl extends BaseNodeActivityImpl<BranchNode>
                 BranchDetails branchDetails = ClientResolvedDetailBuilder
                         .evaluateGroovy(choice, activityRequest.getNodeDefinition().getVersion(), contextWrapper.set(GLOBAL, activityRequest.getContext()), BranchDetails.class);
                 branchResponse.put("nextNode", branchDetails.getNextNode());
+                log.debug("WfId={} branch node={} choice nextNode={} rule={}", activityRequest.getWorkflowId(),
+                        activityRequest.getInstanceName(), branchDetails.getNextNode(), branchDetails.getRule());
                 if (branchDetails.getRule()) {
                     return ActivityResponse.builder()
                             .nodeResponse(branchResponse)
@@ -40,6 +42,8 @@ public class BranchNodeNodeActivityImpl extends BaseNodeActivityImpl<BranchNode>
                             .nextNode(branchDetails.getNextNode()).build();
                 }
             }
+            log.debug("WfId={} branch node={} no choice matched, using defaultNode={}", activityRequest.getWorkflowId(),
+                    activityRequest.getInstanceName(), activityRequest.getNodeDefinition().getDefaultNode());
             branchResponse.put("nextNode", activityRequest.getNodeDefinition().getDefaultNode());
             return ActivityResponse.builder()
                     .nodeResponse(branchResponse)
