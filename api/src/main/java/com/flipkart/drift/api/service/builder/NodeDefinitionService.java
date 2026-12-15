@@ -9,12 +9,14 @@ import com.flipkart.drift.commons.exception.ApiException;
 import com.flipkart.drift.commons.model.enums.Version;
 import com.flipkart.drift.commons.model.node.NodeDefinition;
 import com.google.inject.Inject;
+import lombok.extern.slf4j.Slf4j;
 
 import javax.ws.rs.core.Response;
 import java.io.IOException;
 
 import static com.flipkart.drift.commons.utils.Utility.*;
 
+@Slf4j
 public class NodeDefinitionService {
     public static final String NODE_EVENT_ID = "NODE";
     private final NodeDefinitionDao nodeDefinitionDao;
@@ -32,6 +34,7 @@ public class NodeDefinitionService {
         String nodeKey = generateRowKey(wfNodeData.getId(), Version.SNAPSHOT);
         checkNodeExistence(nodeKey);
         createNode(nodeKey, wfNodeData);
+        log.debug("addNode created key={} node={}", nodeKey, wfNodeData);
         return wfNodeData;
     }
 
@@ -41,11 +44,13 @@ public class NodeDefinitionService {
         NodeDefinition existingNode = updateExistingNode(existingNodeHB, wfNodeData);
 
         updateNodeInHBase(nodeKey, existingNode);
+        log.debug("updateNode merged key={} node={}", nodeKey, existingNode);
         return wfNodeData;
     }
 
     public NodeDefinition getNodeById(String id, String version) {
         String nodeKey = generateRowKey(id, parseVersion(version));
+        log.debug("getNodeById key={}", nodeKey);
         return getNodeFromNodeHB(nodeKey);
     }
 
@@ -68,6 +73,8 @@ public class NodeDefinitionService {
             NodeDefinition nodeDefinition = snapshotNodeHB.getNodeData();
             String latestKey = generateRowKey(id, Version.LATEST);
             NodeHB latestNodeHB = nodeDefinitionDao.get(latestKey, ConnectionType.HOT);
+            log.debug("publishNode id={} snapshotKey={} latestKey={} latestExists={}", id, snapshotKey, latestKey,
+                    latestNodeHB != null);
             Integer version;
 
             if (latestNodeHB == null) {
@@ -77,6 +84,7 @@ public class NodeDefinitionService {
 
                 String versionKey = generateRowKey(id, version);
                 createNode(versionKey, nodeDefinition); // ABC_1
+                log.debug("publishNode id={} first publish version={}", id, version);
 
                 cacheInvalidationClient.invalidate(NODE_EVENT_ID, versionKey);
                 cacheInvalidationClient.invalidate(NODE_EVENT_ID, latestKey);
@@ -90,6 +98,7 @@ public class NodeDefinitionService {
 
             String versionKey = generateRowKey(id, version);
             createNode(versionKey, nodeDefinition); //ABC_2, ABC_3
+            log.debug("publishNode id={} new version={} (previous latest={})", id, version, latestNodeDefinition.getVersion());
 
             updateNodeInHBase(generateRowKey(id, Version.LATEST), nodeDefinition);//Update of latest
             cacheInvalidationClient.invalidate(NODE_EVENT_ID, versionKey);

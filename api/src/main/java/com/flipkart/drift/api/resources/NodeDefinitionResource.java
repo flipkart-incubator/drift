@@ -30,6 +30,7 @@ public class NodeDefinitionResource {
     @Path("/")
     @Timed
     public Response addNode(@Valid @NotNull NodeDefinition wfNodeData) {
+        log.debug("addNode id={} type={} version={}", wfNodeData.getId(), wfNodeData.getType(), wfNodeData.getVersion());
         try {
             NodeDefinition wfNodeResponse = nodeDefinitionService.addNode(wfNodeData);
             return Response.ok(wfNodeResponse).build();
@@ -43,6 +44,7 @@ public class NodeDefinitionResource {
     @Path("/")
     @Timed
     public Response updateNode(@Valid @NotNull NodeDefinition wfNodeData) {
+        log.debug("updateNode id={} type={} version={}", wfNodeData.getId(), wfNodeData.getType(), wfNodeData.getVersion());
         try {
             NodeDefinition wfNodeResponse = nodeDefinitionService.updateNode(wfNodeData);
             return Response.ok(wfNodeResponse).build();
@@ -56,6 +58,7 @@ public class NodeDefinitionResource {
     @Path("/{id}")
     @Timed
     public Response getNodeById(@NotEmpty @NotNull @PathParam("id") String id, @NotEmpty @NotNull @QueryParam("version") String version) {
+        log.debug("getNodeById id={} version={}", id, version);
         try {
             NodeDefinition node = nodeDefinitionService.getNodeById(id, version);
             return Response.ok(node).build();
@@ -69,6 +72,7 @@ public class NodeDefinitionResource {
     @Path("/{id}/publishNode/")
     @Timed
     public Response publishNode(@NotEmpty @NotNull @PathParam("id") String id) {
+        log.debug("publishNode id={}", id);
         try {
             nodeDefinitionService.publishNode(id);
             return Response.ok().build();

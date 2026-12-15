@@ -52,6 +52,9 @@ public class IdempotencyFilter implements ContainerRequestFilter {
         IdempotencyKey key = resolver.resolve(tenant, clientId, rawKey);
         threadContext.setResolvedWorkflowId(key.getWorkflowId());
         threadContext.setIdempotencyKey(rawKey);
+        log.debug("idempotency key resolved rawKey={} tenant={} clientId={} workflowId={}", rawKey, tenant, clientId,
+                key.getWorkflowId());
+        MDC.put("workflowId", key.getWorkflowId());
 
         MDC.put("idempotencyKey", rawKey);
     }

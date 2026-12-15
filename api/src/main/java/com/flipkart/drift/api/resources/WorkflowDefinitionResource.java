@@ -31,10 +31,12 @@ public class WorkflowDefinitionResource {
     @Path("/")
     @Timed
     public Response addWorkflow(@Valid @NotNull Workflow workflowData) {
+        log.debug("addWorkflow id={} version={}", workflowData.getId(), workflowData.getVersion());
         try {
             Workflow workflowResponse = workflowDefinitionService.addWorkflow(workflowData);
             return Response.ok(workflowResponse).build();
         } catch (Exception e) {
+            log.debug("workflow definition request failed: {}", e.getMessage(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
         }
     }
@@ -43,10 +45,12 @@ public class WorkflowDefinitionResource {
     @Path("/")
     @Timed
     public Response updateWorkflow(@Valid @NotNull Workflow workflowData) {
+        log.debug("updateWorkflow id={} version={}", workflowData.getId(), workflowData.getVersion());
         try {
             Workflow workflowResponse = workflowDefinitionService.updateWorkflow(workflowData);
             return Response.ok(workflowResponse).build();
         } catch (Exception e) {
+            log.debug("workflow definition request failed: {}", e.getMessage(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
         }
     }
@@ -56,10 +60,12 @@ public class WorkflowDefinitionResource {
     @Timed
     public Response getWorkflowById(@NotEmpty @NotNull @PathParam("id") String id,@NotEmpty @NotNull @QueryParam("version") String version,
                                     @QueryParam("enrichNodeDefinition") @DefaultValue("false") boolean enrichNodeDefinition) {
+        log.debug("getWorkflowById id={} version={} enrichNodeDefinition={}", id, version, enrichNodeDefinition);
         try {
             Workflow workflow = workflowDefinitionService.getWorkflowById(id, version, enrichNodeDefinition);
             return Response.ok(workflow).build();
         } catch (Exception e) {
+            log.debug("workflow definition request failed: {}", e.getMessage(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
         }
     }
@@ -68,10 +74,12 @@ public class WorkflowDefinitionResource {
     @Path("/{id}/publishWorkflow/")
     @Timed
     public Response publishWorkflow(@NotEmpty @PathParam("id") String id) {
+        log.debug("publishWorkflow id={}", id);
         try {
             workflowDefinitionService.publishWorkflow(id);
             return Response.ok().build();
         } catch (Exception e) {
+            log.debug("workflow definition request failed: {}", e.getMessage(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
         }
     }
@@ -80,10 +88,12 @@ public class WorkflowDefinitionResource {
     @Path("/{id}/activate")
     @Timed
     public Response markActive(@NotEmpty @NotNull @PathParam("id") String id, @NotNull @QueryParam("version") Integer versionId) {
+        log.debug("markActive id={} version={}", id, versionId);
         try {
             workflowDefinitionService.markActive(id, versionId);
             return Response.ok().build();
         } catch (Exception e) {
+            log.debug("workflow definition request failed: {}", e.getMessage(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
         }
     }
@@ -98,6 +108,7 @@ public class WorkflowDefinitionResource {
                     .header("Content-Disposition", "inline; filename=\"" + workflowDiagram.getName() + "\"")
                     .build();
         } catch (Exception e) {
+            log.debug("workflow definition request failed: {}", e.getMessage(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR).entity(e.getMessage()).build();
         }
     }

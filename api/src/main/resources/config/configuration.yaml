@@ -10,7 +10,7 @@ server:
 logging:
   level: INFO
   loggers:
-    com.flipkart.drift: INFO
+    com.flipkart.drift: ${DRIFT_LOG_LEVEL:-INFO}
   appenders:
     - type: console
       threshold: ALL

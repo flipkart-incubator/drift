@@ -98,9 +98,13 @@ public class RedisPubSubService implements Managed {
         String channelName = ASYNC_AWAIT_CHANNEL + workflowId;
         JedisPubSub pubSub = createPubSubListener(redisFuture, onSubscribeAction, action);
         Future<?> redisTask = null;
+        long startedAt = System.currentTimeMillis();
+        log.debug("WfId={} subscribing for {} channel={}", workflowId, action, channelName);
         try {
             redisTask = submitRedisSubscriptionTask(channelName, pubSub, redisFuture);
             waitForRedisResponse(pubSub, redisFuture, channelName);
+            log.debug("WfId={} {} event received on channel={} waitedMs={}", workflowId, action, channelName,
+                    System.currentTimeMillis() - startedAt);
         } finally {
             if (redisTask != null) {
                 redisTask.cancel(true);

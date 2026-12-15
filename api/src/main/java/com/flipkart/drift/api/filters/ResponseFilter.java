@@ -25,6 +25,8 @@ public class ResponseFilter implements ContainerResponseFilter {
             containerResponseContext.getHeaders().add("Access-Control-Allow-Headers", requestHeader);
         }
         containerResponseContext.getHeaders().add("X_SERVER_TRACE_ID", MDC.get("id"));
+        log.debug("WfId={} responded status={} traceId={}", MDC.get("workflowId"),
+                containerResponseContext.getStatus(), MDC.get("id"));
         addIdempotencyResponseHeaders(containerResponseContext);
         this.removeFromMDC();
     }
@@ -52,6 +54,7 @@ public class ResponseFilter implements ContainerResponseFilter {
     private void removeFromMDC() {
         MDC.remove("id");
         MDC.remove("idempotencyKey");
+        MDC.remove("workflowId");
         RequestThreadContext.remove();
     }
 }
