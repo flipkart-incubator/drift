@@ -46,6 +46,10 @@ data:
       nodeDefinitionConfig: 5
       workflowConfig: 5
     
+    executionModeCacheConfig:
+      ttlMinutes: {{ .Values.env.EXECUTION_MODE_CACHE_TTL_MINUTES | default "60" }}
+      maxEntries: {{ .Values.env.EXECUTION_MODE_CACHE_MAX_ENTRIES | default "1000" }}
+
     cacheMaxEntriesConfig:
       nodeDefinitionConfig: 1000 # 100 nodes, 10 versions each
       workflowConfig: 1000 # 100 workflows, 10 versions each
@@ -55,6 +59,11 @@ data:
     temporalFrontEnd: {{ .Values.env.TEMPORAL_FRONTEND }}
     
     temporalTaskQueue: {{ .Values.env.TEMPORAL_TASK_QUEUE }}
+
+    # Workflow execution timeout in minutes; "0" disables the timeout
+    workflowExecutionTimeoutMinutes: {{ .Values.env.WORKFLOW_EXECUTION_TIMEOUT_MINUTES | default "1440" }}
+    # Max describe attempts (incl. the first) for an idempotent ASYNC duplicate start
+    idempotentDescribeMaxAttempts: {{ .Values.env.IDEMPOTENT_DESCRIBE_MAX_ATTEMPTS | default "4" }}
     
     hadoopUserName: {{ .Values.env.HADOOP_USERNAME }}
     

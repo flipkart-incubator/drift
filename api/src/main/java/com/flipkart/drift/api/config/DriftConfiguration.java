@@ -9,6 +9,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import javax.validation.Valid;
+import javax.validation.constraints.Min;
 import javax.validation.constraints.NotNull;
 
 @Getter
@@ -19,6 +20,8 @@ public class DriftConfiguration extends Configuration {
     private RedisConfiguration redisConfiguration;
     @Valid
     private IdempotencyConfig idempotencyConfig;
+    @Valid
+    private ExecutionModeCacheConfig executionModeCacheConfig = new ExecutionModeCacheConfig();
     @NotNull
     private ExecutorServiceConfig cacheRefreshExecutorServiceConfig;
     @NotNull
@@ -33,6 +36,11 @@ public class DriftConfiguration extends Configuration {
     private String temporalFrontEnd;
     @NotNull
     private String temporalTaskQueue;
+    /** Workflow execution timeout in minutes; null or <= 0 means no timeout (runs until completed/terminated). */
+    private Long workflowExecutionTimeoutMinutes;
+    /** Max describe attempts (incl. the first) when resolving an idempotent ASYNC duplicate start. */
+    @Min(1)
+    private int idempotentDescribeMaxAttempts = 4;
     @NotNull
     private String hadoopUserName;
     @NotNull

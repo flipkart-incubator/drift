@@ -46,6 +46,13 @@ staticCacheRefreshConfig:
   nodeDefinitionConfig: 5
   workflowConfig: 5
 
+# Start-path cache of the execution mode derived from the workflow DSL (key: <workflowId>_<version> row key).
+# Publish / markActive / SNAPSHOT update invalidate the affected entries on the API pod serving that request;
+# other API pods pick up alias (LATEST/ACTIVE/SNAPSHOT) changes within ttlMinutes. Numbered versions never go stale.
+executionModeCacheConfig:
+  ttlMinutes: ${EXECUTION_MODE_CACHE_TTL_MINUTES:-60}
+  maxEntries: ${EXECUTION_MODE_CACHE_MAX_ENTRIES:-1000}
+
 cacheMaxEntriesConfig:
   nodeDefinitionConfig: 1000 # 100 nodes, 10 versions each
   workflowConfig: 1000 # 100 workflows, 10 versions each
@@ -61,6 +68,12 @@ hbasePropertiesPath: ${HBASE_CONFIG_BUCKET}
 temporalFrontEnd: ${TEMPORAL_FRONTEND}
 
 temporalTaskQueue: ${TEMPORAL_TASK_QUEUE}
+
+# Workflow execution timeout in minutes; set 0 for no timeout (workflow stays RUNNING until completed/terminated)
+workflowExecutionTimeoutMinutes: ${WORKFLOW_EXECUTION_TIMEOUT_MINUTES:-1440}
+
+# Max describe attempts (incl. the first) for an idempotent ASYNC duplicate start; retries transient gRPC errors only
+idempotentDescribeMaxAttempts: ${IDEMPOTENT_DESCRIBE_MAX_ATTEMPTS:-4}
 
 hadoopUserName: ${HADOOP_USERNAME}
 

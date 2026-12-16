@@ -4,11 +4,9 @@ import com.flipkart.drift.api.config.DriftConfiguration;
 import com.flipkart.drift.api.config.RedisConfiguration;
 import com.flipkart.drift.api.exception.ApiException;
 import com.flipkart.drift.api.filters.RequestThreadContext;
-import com.flipkart.drift.api.service.builder.WorkflowDefinitionService;
 import com.flipkart.drift.api.service.idempotency.IdempotencyMetrics;
 import com.flipkart.drift.api.service.utils.Utility;
 import com.flipkart.drift.commons.model.enums.ExecutionType;
-import com.flipkart.drift.commons.model.node.Workflow;
 import com.flipkart.drift.commons.model.temporal.WorkflowState;
 import com.flipkart.drift.sdk.model.enums.WorkflowExecutionMode;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
@@ -21,7 +19,12 @@ import com.flipkart.drift.sdk.model.response.WorkflowResponse;
 import com.flipkart.drift.sdk.model.response.WorkflowUtilityResponse;
 import com.flipkart.drift.workflows.GenericWorkflow;
 import com.google.inject.Inject;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.temporal.api.common.v1.WorkflowExecution;
+import io.temporal.api.enums.v1.WorkflowExecutionStatus;
 import io.temporal.api.enums.v1.WorkflowIdReusePolicy;
+import io.temporal.api.workflowservice.v1.DescribeWorkflowExecutionRequest;
 import io.temporal.client.WorkflowClient;
 import io.temporal.client.WorkflowException;
 import io.temporal.client.WorkflowExecutionAlreadyStarted;
@@ -29,6 +32,8 @@ import io.temporal.client.WorkflowNotFoundException;
 import io.temporal.client.WorkflowOptions;
 import io.temporal.client.WorkflowQueryException;
 import io.temporal.client.WorkflowStub;
+import io.temporal.internal.retryer.GrpcRetryer;
+import io.temporal.serviceclient.RpcRetryOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
 import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +42,7 @@ import org.apache.commons.lang3.StringUtils;
 
 import javax.ws.rs.core.Response;
 import java.time.Duration;
+import java.util.Optional;
 
 import static com.flipkart.drift.commons.utils.Constants.Workflow.WORKFLOW_EXCEPTION;
 
@@ -51,7 +57,7 @@ public class TemporalService {
     private final Utility utility;
     private final DriftConfiguration driftConfiguration;
     private final IdempotencyMetrics idempotencyMetrics;
-    private final WorkflowDefinitionService workflowDefinitionService;
+    private final ExecutionModeCache executionModeCache;
 
     private static final String WORKFLOW_ID_PARAM = "workflowId";
     private static final String VERSION_PARAM = "version";
@@ -61,7 +67,7 @@ public class TemporalService {
                            DriftConfiguration driftConfiguration,
                            Utility utility,
                            IdempotencyMetrics idempotencyMetrics,
-                           WorkflowDefinitionService workflowDefinitionService) {
+                           ExecutionModeCache executionModeCache) {
         this.stubsOptions = WorkflowServiceStubsOptions
                 .newBuilder()
                 .setTarget(driftConfiguration.getTemporalFrontEnd())
@@ -72,7 +78,7 @@ public class TemporalService {
         this.utility = utility;
         this.driftConfiguration = driftConfiguration;
         this.idempotencyMetrics = idempotencyMetrics;
-        this.workflowDefinitionService = workflowDefinitionService;
+        this.executionModeCache = executionModeCache;
     }
 
     public WorkflowResponse startWorkflow(WorkflowStartRequest workflowStartRequest) {
@@ -109,15 +115,15 @@ public class TemporalService {
 
         GenericWorkflow workflow;
         try {
-            workflow = client.newWorkflowStub(
-                    GenericWorkflow.class,
-                    WorkflowOptions.newBuilder()
-                            .setWorkflowId(workflowId)
-                            .setWorkflowExecutionTimeout(Duration.ofMinutes(1440))
-                            .setTaskQueue(driftConfiguration.getTemporalTaskQueue())
-                            .setWorkflowIdReusePolicy(reusePolicy)
-                            .build()
-            );
+            WorkflowOptions.Builder optionsBuilder = WorkflowOptions.newBuilder()
+                    .setWorkflowId(workflowId)
+                    .setTaskQueue(driftConfiguration.getTemporalTaskQueue())
+                    .setWorkflowIdReusePolicy(reusePolicy);
+            Long timeoutMinutes = driftConfiguration.getWorkflowExecutionTimeoutMinutes();
+            if (timeoutMinutes != null && timeoutMinutes > 0) {
+                optionsBuilder.setWorkflowExecutionTimeout(Duration.ofMinutes(timeoutMinutes));
+            }
+            workflow = client.newWorkflowStub(GenericWorkflow.class, optionsBuilder.build());
 
             if (executionMode == WorkflowExecutionMode.ASYNC) {
                 WorkflowClient.start(workflow::startWorkflow, workflowStartRequest);
@@ -150,8 +156,8 @@ public class TemporalService {
                 return buildResponseAndReturn(workflow);
             }
         } catch (WorkflowExecutionAlreadyStarted e) {
-            log.debug("WfId={} temporal reported workflow already started: {}", workflowId, e.getMessage());
-            return resolveAlreadyStartedWorkflow(workflowStartRequest, allowPurgeRetry);
+          log.debug("WfId={} temporal reported workflow already started: {}", workflowId, e.getMessage());
+          return resolveAlreadyStartedWorkflow(workflowStartRequest, executionMode, allowPurgeRetry);
         } catch (ApiException e) {
             throw e;
         } catch (WorkflowNotFoundException e) {
@@ -166,6 +172,7 @@ public class TemporalService {
     }
 
     private WorkflowResponse resolveAlreadyStartedWorkflow(WorkflowStartRequest workflowStartRequest,
+                                                            WorkflowExecutionMode executionMode,
                                                             boolean allowPurgeRetry) {
         String workflowId = workflowStartRequest.getWorkflowId();
         String tenant = RequestThreadContext.get().getTenant();
@@ -173,8 +180,11 @@ public class TemporalService {
         log.info("Workflow already started for idempotent wfId={}", workflowId);
         idempotencyMetrics.alreadyStarted(tenant, clientId);
         try {
-            GenericWorkflow existing = client.newWorkflowStub(GenericWorkflow.class, workflowId);
-            WorkflowResponse response = buildResponseAndReturn(existing);
+            // ASYNC callers only get workflowId + status on a fresh start, so a describe suffices; SYNC
+            // callers expect view/disposition, which only the getWorkflowState query can provide.
+            WorkflowResponse response = executionMode == WorkflowExecutionMode.ASYNC
+                    ? describeExistingWorkflow(workflowId)
+                    : buildResponseAndReturn(client.newWorkflowStub(GenericWorkflow.class, workflowId));
             RequestThreadContext.get().setResolvedFromExistingWorkflow(true);
             log.debug("WfId={} resolved from existing workflow response={}", workflowId, response);
             return response;
@@ -318,12 +328,61 @@ public class TemporalService {
                 .build();
     }
 
+    /**
+     * Answered by the history service alone. The getWorkflowState query instead needs a worker, which
+     * replays the full event history for any workflow not in its cache (always the case once closed).
+     * Status is Temporal's execution status, so WAITING/SIDELINED read as RUNNING.
+     */
+    private WorkflowResponse describeExistingWorkflow(String workflowId) {
+        WorkflowExecution execution = WorkflowExecution.newBuilder().setWorkflowId(workflowId).build();
+        DescribeWorkflowExecutionRequest request = DescribeWorkflowExecutionRequest.newBuilder()
+                .setNamespace(client.getOptions().getNamespace())
+                .setExecution(execution)
+                .build();
+        // Retried with the SDK's own policy (GrpcRetryer, as the replaced query was), capped so a duplicate
+        // start cannot hold a request thread for the SDK's full one-minute retry expiration.
+        WorkflowServiceStubs stubs = client.getWorkflowServiceStubs();
+        RpcRetryOptions retryOptions = RpcRetryOptions.newBuilder(stubs.getOptions().getRpcRetryOptions())
+                .setMaximumAttempts(driftConfiguration.getIdempotentDescribeMaxAttempts())
+                .validateBuildWithDefaults();
+        try {
+            WorkflowExecutionStatus status = new GrpcRetryer(stubs.getServerCapabilities()).retryWithResult(
+                    () -> stubs.blockingStub()
+                            .describeWorkflowExecution(request)
+                            .getWorkflowExecutionInfo()
+                            .getStatus(),
+                    new GrpcRetryer.GrpcRetryerOptions(retryOptions, null));
+            return WorkflowResponse.builder()
+                    .workflowId(workflowId)
+                    .workflowStatus(toWorkflowStatus(status))
+                    .build();
+        } catch (StatusRuntimeException e) {
+            if (e.getStatus().getCode() == Status.Code.NOT_FOUND) {
+                throw new WorkflowNotFoundException(execution, null, e);
+            }
+            throw e;
+        }
+    }
+
+    private static WorkflowStatus toWorkflowStatus(WorkflowExecutionStatus status) {
+        switch (status) {
+            case WORKFLOW_EXECUTION_STATUS_COMPLETED:
+                return WorkflowStatus.COMPLETED;
+            case WORKFLOW_EXECUTION_STATUS_FAILED:
+            case WORKFLOW_EXECUTION_STATUS_TIMED_OUT:
+                return WorkflowStatus.FAILED;
+            case WORKFLOW_EXECUTION_STATUS_TERMINATED:
+            case WORKFLOW_EXECUTION_STATUS_CANCELED:
+                return WorkflowStatus.TERMINATED;
+            default:
+                return WorkflowStatus.RUNNING;
+        }
+    }
+
     private WorkflowExecutionMode resolveStartExecutionMode(WorkflowStartRequest request) {
-        Workflow workflow = loadWorkflowForRequest(request);
-        if (workflow != null && workflow.isParallel()) {
-            return workflow.getWorkflowExecutionMode() != null
-                    ? workflow.getWorkflowExecutionMode()
-                    : WorkflowExecutionMode.ASYNC;
+        Optional<WorkflowExecutionMode> parallelMode = loadParallelModeForRequest(request);
+        if (parallelMode.isPresent()) {
+            return parallelMode.get();
         }
         return request.getWorkflowExecutionMode() != null
                 ? request.getWorkflowExecutionMode()
@@ -345,19 +404,15 @@ public class TemporalService {
                 : WorkflowExecutionMode.SYNC;
     }
 
-    private Workflow loadWorkflowForRequest(WorkflowStartRequest request) {
-        try {
-            if (request.getParams() != null) {
-                Object wfId = request.getParams().get(WORKFLOW_ID_PARAM);
-                Object version = request.getParams().get(VERSION_PARAM);
-                if (wfId != null && version != null) {
-                    return workflowDefinitionService.getWorkflowById(
-                            wfId.toString(), version.toString(), true);
-                }
-            }
-        } catch (Exception e) {
-            log.debug("Could not pre-load workflow DSL for execution mode: {}", e.getMessage());
+    private Optional<WorkflowExecutionMode> loadParallelModeForRequest(WorkflowStartRequest request) {
+        if (request.getParams() == null) {
+            return Optional.empty();
         }
-        return null;
+        Object wfId = request.getParams().get(WORKFLOW_ID_PARAM);
+        Object version = request.getParams().get(VERSION_PARAM);
+        if (wfId == null || version == null) {
+            return Optional.empty();
+        }
+        return executionModeCache.getParallelMode(wfId.toString(), version.toString());
     }
 }
