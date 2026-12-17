@@ -208,88 +208,22 @@ class TemporalServiceTest {
     }
 
     @Test
-    void asyncAlreadyStartedResolvesViaDescribeWithoutQuery() {
+    void asyncAlreadyStartedReturnsRunningWithoutTemporalCalls() {
         RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-async");
         GenericWorkflow startingStub = mock(GenericWorkflow.class);
         WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-async");
         org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-async")).when(startingStub).startWorkflow(request);
         when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
                 any(WorkflowOptions.class))).thenReturn(startingStub);
-        when(mockDescribe().describeWorkflowExecution(any())).thenReturn(DescribeWorkflowExecutionResponse.newBuilder()
-                .setWorkflowExecutionInfo(WorkflowExecutionInfo.newBuilder()
-                        .setStatus(WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_COMPLETED))
-                .build());
 
         WorkflowResponse response = temporalService.executeWorkflow(request);
 
         assertEquals("WF-tenant1-client1-async", response.getWorkflowId());
-        assertEquals(WorkflowStatus.COMPLETED, response.getWorkflowStatus());
+        assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
         assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
+        verify(startingStub, times(1)).startWorkflow(request);
         verify(mockClient, never()).newWorkflowStub(GenericWorkflow.class, "WF-tenant1-client1-async");
-    }
-
-    @Test
-    void asyncAlreadyStartedWithPurgedHistoryRetriesStart() {
-        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-purged");
-        GenericWorkflow startingStub = mock(GenericWorkflow.class);
-        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-purged");
-        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-purged")).doNothing()
-                .when(startingStub).startWorkflow(request);
-        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
-                any(WorkflowOptions.class))).thenReturn(startingStub);
-        WorkflowServiceGrpc.WorkflowServiceBlockingStub describeStub = mockDescribe();
-        when(describeStub.describeWorkflowExecution(any())).thenThrow(new StatusRuntimeException(Status.NOT_FOUND));
-
-        WorkflowResponse response = temporalService.executeWorkflow(request);
-
-        assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
-        assertFalse(RequestThreadContext.get().isResolvedFromExistingWorkflow());
-        verify(describeStub, times(1)).describeWorkflowExecution(any());
-        verify(startingStub, times(2)).startWorkflow(request);
-    }
-
-    @Test
-    void asyncAlreadyStartedRetriesTransientDescribeFailure() {
-        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-flaky");
-        GenericWorkflow startingStub = mock(GenericWorkflow.class);
-        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-flaky");
-        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-flaky")).when(startingStub).startWorkflow(request);
-        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
-                any(WorkflowOptions.class))).thenReturn(startingStub);
-        WorkflowServiceGrpc.WorkflowServiceBlockingStub describeStub = mockDescribe();
-        when(describeStub.describeWorkflowExecution(any()))
-                .thenThrow(new StatusRuntimeException(Status.UNAVAILABLE))
-                .thenReturn(DescribeWorkflowExecutionResponse.newBuilder()
-                        .setWorkflowExecutionInfo(WorkflowExecutionInfo.newBuilder()
-                                .setStatus(WorkflowExecutionStatus.WORKFLOW_EXECUTION_STATUS_RUNNING))
-                        .build());
-
-        WorkflowResponse response = temporalService.executeWorkflow(request);
-
-        assertEquals(WorkflowStatus.RUNNING, response.getWorkflowStatus());
-        assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
-        verify(describeStub, times(2)).describeWorkflowExecution(any());
-        verify(startingStub, times(1)).startWorkflow(request);
-    }
-
-    @Test
-    void asyncAlreadyStartedPersistentDescribeFailureDoesNotRestart() {
-        configuration.setIdempotentDescribeMaxAttempts(3);
-        RequestThreadContext.get().setResolvedWorkflowId("WF-tenant1-client1-down");
-        GenericWorkflow startingStub = mock(GenericWorkflow.class);
-        WorkflowStartRequest request = asyncRequest("WF-tenant1-client1-down");
-        org.mockito.Mockito.doThrow(alreadyStarted("WF-tenant1-client1-down")).when(startingStub).startWorkflow(request);
-        when(mockClient.newWorkflowStub(org.mockito.ArgumentMatchers.eq(GenericWorkflow.class),
-                any(WorkflowOptions.class))).thenReturn(startingStub);
-        WorkflowServiceGrpc.WorkflowServiceBlockingStub describeStub = mockDescribe();
-        when(describeStub.describeWorkflowExecution(any())).thenThrow(new StatusRuntimeException(Status.UNAVAILABLE));
-
-        StatusRuntimeException thrown = org.junit.jupiter.api.Assertions.assertThrows(StatusRuntimeException.class,
-                () -> temporalService.executeWorkflow(request));
-
-        assertEquals(Status.Code.UNAVAILABLE, thrown.getStatus().getCode());
-        verify(describeStub, times(3)).describeWorkflowExecution(any());
-        verify(startingStub, times(1)).startWorkflow(request);
+        verify(mockClient, never()).getWorkflowServiceStubs();
     }
 
     private WorkflowStartRequest asyncRequest(String workflowId) {

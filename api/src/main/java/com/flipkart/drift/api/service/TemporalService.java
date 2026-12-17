@@ -166,10 +166,10 @@ public class TemporalService {
         log.info("Workflow already started for idempotent wfId={}", workflowId);
         idempotencyMetrics.alreadyStarted(tenant, clientId);
         try {
-            // ASYNC callers only get workflowId + status on a fresh start, so a describe suffices; SYNC
-            // callers expect view/disposition, which only the getWorkflowState query can provide.
+            // ASYNC callers only get workflowId + status on a fresh start, so report RUNNING without any
+            // Temporal call; SYNC callers expect view/disposition, which only the getWorkflowState query provides.
             WorkflowResponse response = executionMode == WorkflowExecutionMode.ASYNC
-                    ? describeExistingWorkflow(workflowId)
+                    ? WorkflowResponse.builder().workflowId(workflowId).workflowStatus(WorkflowStatus.RUNNING).build()
                     : buildResponseAndReturn(client.newWorkflowStub(GenericWorkflow.class, workflowId));
             RequestThreadContext.get().setResolvedFromExistingWorkflow(true);
             return response;
