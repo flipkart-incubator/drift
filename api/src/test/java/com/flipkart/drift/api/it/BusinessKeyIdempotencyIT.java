@@ -166,7 +166,7 @@ class BusinessKeyIdempotencyIT {
     }
 
     @Test
-    void asyncDuplicateOfClosedWorkflowResolvesTemporalStatusViaDescribe() {
+    void asyncDuplicateOfClosedWorkflowReturnsRunningWithoutDescribe() {
         resolveIdempotencyHeader("tenant1", "client1", "order-async-dup-1");
         WorkflowStartRequest request = new WorkflowStartRequest();
         request.setWorkflowExecutionMode(WorkflowExecutionMode.ASYNC);
@@ -180,7 +180,7 @@ class BusinessKeyIdempotencyIT {
         WorkflowResponse second = temporalService.startWorkflow(duplicate);
 
         assertEquals(first.getWorkflowId(), second.getWorkflowId());
-        assertEquals(WorkflowStatus.COMPLETED, second.getWorkflowStatus());
+        assertEquals(WorkflowStatus.RUNNING, second.getWorkflowStatus());
         assertTrue(RequestThreadContext.get().isResolvedFromExistingWorkflow());
     }
 
