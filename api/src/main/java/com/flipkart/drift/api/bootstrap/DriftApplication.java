@@ -11,6 +11,7 @@ import com.flipkart.drift.api.exception.mapper.ApiExceptionMapper;
 import com.flipkart.drift.api.filters.IdempotencyFilter;
 import com.flipkart.drift.api.filters.RequestFilter;
 import com.flipkart.drift.api.filters.ResponseFilter;
+import com.flipkart.drift.api.resources.WorkflowContextResource;
 import com.flipkart.drift.api.resources.WorkflowResource;
 import com.flipkart.drift.api.resources.NodeDefinitionResource;
 import com.flipkart.drift.api.resources.WorkflowDefinitionResource;
@@ -66,6 +67,7 @@ public class DriftApplication extends Application<DriftConfiguration> {
         // Create Guice injector after properties are loaded
         Injector injector = Guice.createInjector(new WorkflowClientModule(configuration, environment, metricRegistry));
         environment.jersey().register(injector.getInstance(WorkflowResource.class));
+        environment.jersey().register(injector.getInstance(WorkflowContextResource.class));
         environment.jersey().register(injector.getInstance(NodeDefinitionResource.class));
         environment.jersey().register(injector.getInstance(WorkflowDefinitionResource.class));
         environment.jersey().register(injector.getInstance(RequestFilter.class));
