@@ -22,7 +22,6 @@ import com.flipkart.drift.commons.utils.ObjectMapperUtil;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
 import io.temporal.activity.Activity;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 
 import java.io.IOException;
 import java.util.List;
@@ -72,15 +71,6 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
 
     // Private helper method containing common steps 1-3
     private ActivityResponse executeWithContextManagement(ActivityThinRequest<T> activityThinRequest) {
-        putActivityMdc(activityThinRequest);
-        try {
-            return doExecuteWithContextManagement(activityThinRequest);
-        } finally {
-            clearActivityMdc();
-        }
-    }
-
-    private ActivityResponse doExecuteWithContextManagement(ActivityThinRequest<T> activityThinRequest) {
         String workflowId = activityThinRequest.getWorkflowId();
         long startTime = System.currentTimeMillis();
 
@@ -89,9 +79,12 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
         if (context == null) {
             throw Activity.wrap(new RuntimeException("Workflow context not found for ID: " + workflowId));
         }
-        log.debug("WfId={} node={} nodeId={} type={} context fetched durationMs={}", workflowId,
-                activityThinRequest.getWorkflowNode().getInstanceName(), activityThinRequest.getNodeDefinition().getId(),
-                activityThinRequest.getNodeDefinition().getType(), System.currentTimeMillis() - startTime);
+        if (log.isDebugEnabled()) {
+            log.debug("WfId={} node={} nodeId={} type={} attempt={} context fetched durationMs={}", workflowId,
+                    activityThinRequest.getWorkflowNode().getInstanceName(), activityThinRequest.getNodeDefinition().getId(),
+                    activityThinRequest.getNodeDefinition().getType(),
+                    Activity.getExecutionContext().getInfo().getAttempt(), System.currentTimeMillis() - startTime);
+        }
 
         ActivityRequest<T> activityRequest = new ActivityRequest<>();
         activityRequest.setIsTerminal(activityThinRequest.getWorkflowNode().isEnd());
@@ -102,16 +95,12 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
         activityRequest.setContext(context.getContext());
         activityRequest.setNodeDefinition(activityThinRequest.getNodeDefinition());
         activityRequest.setInstanceName(activityThinRequest.getWorkflowNode().getInstanceName());
-        log.debug("WfId={} node={} nodeParameters={} terminal={} context={}", workflowId, activityRequest.getInstanceName(),
-                context.getContext().get(activityThinRequest.isParallelExecution()
-                        ? activityRequest.getInstanceName() + "_nodeParameters" : "nodeParameters"),
-                activityRequest.getIsTerminal(), context.getContext());
         // Step 2: Execute the actual logic
         long executeStart = System.currentTimeMillis();
         ActivityResponse response = executeNode(activityRequest);
-        log.debug("WfId={} node={} executeNode status={} nextNode={} durationMs={} nodeResponse={}", workflowId,
+        log.debug("WfId={} node={} executeNode status={} nextNode={} durationMs={}", workflowId,
                 activityRequest.getInstanceName(), response.getWorkflowStatus(), response.getNextNode(),
-                System.currentTimeMillis() - executeStart, response.getNodeResponse());
+                System.currentTimeMillis() - executeStart);
 
         // Step 2a: If the WorkflowNode has an inline waitConfig with expectedEventTypesVar,
         // resolve the context variable here while we still have the HBase context.
@@ -140,27 +129,11 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
                 .workflowId(workflowId)
                 .context(context.getContext().putPOJO(generateNodeIdentifier(activityThinRequest.getWorkflowNode()), response.getNodeResponse()))
                 .build(), activityThinRequest.getThreadContext());
-        log.debug("WfId={} node={} context persisted persistDurationMs={} totalDurationMs={} context={}", workflowId,
+        log.debug("WfId={} node={} context persisted persistDurationMs={} totalDurationMs={}", workflowId,
                 activityRequest.getInstanceName(), System.currentTimeMillis() - persistStart,
-                System.currentTimeMillis() - startTime, context.getContext());
+                System.currentTimeMillis() - startTime);
 
         return response;
-    }
-
-    private void putActivityMdc(ActivityThinRequest<T> activityThinRequest) {
-        MDC.put("workflowId", activityThinRequest.getWorkflowId());
-        MDC.put("nodeInstance", activityThinRequest.getWorkflowNode().getInstanceName());
-        MDC.put("nodeId", activityThinRequest.getNodeDefinition().getId());
-        MDC.put("nodeType", String.valueOf(activityThinRequest.getNodeDefinition().getType()));
-        MDC.put("attempt", String.valueOf(Activity.getExecutionContext().getInfo().getAttempt()));
-    }
-
-    private void clearActivityMdc() {
-        MDC.remove("workflowId");
-        MDC.remove("nodeInstance");
-        MDC.remove("nodeId");
-        MDC.remove("nodeType");
-        MDC.remove("attempt");
     }
 
     private void updateContextWithNodeParameters(ObjectNode context,

@@ -107,17 +107,20 @@ public class WorkflowNodeExecutor {
                     .parallelExecution(parallelExecution)
                     .build();
 
-            logger.debug("WfId={} node={} type={} dispatch activity={} local={} parallel={} request={}",
-                    workflowState.getWorkflowId(), currentNode.getInstanceName(), nodeDefinition.getType(),
-                    getActivityType(nodeDefinition.getType()), isLocalActivity, parallelExecution, activityRequest);
+            logger.debug("WfId={} node={} nodeId={} type={} dispatch activity={} local={} parallel={}",
+                    workflowState.getWorkflowId(), currentNode.getInstanceName(), nodeDefinition.getId(),
+                    nodeDefinition.getType(), getActivityType(nodeDefinition.getType()), isLocalActivity, parallelExecution);
 
             ActivityThinResponse response = activityStub.execute(
                     getActivityType(nodeDefinition.getType()),
                     ActivityThinResponse.class,
                     activityRequest
             );
-            logger.debug("WfId={} node={} type={} activity response={}", workflowState.getWorkflowId(),
-                    currentNode.getInstanceName(), nodeDefinition.getType(), response);
+            if (response != null) {
+                logger.debug("WfId={} node={} type={} activity response status={} nextNode={} disposition={}",
+                        workflowState.getWorkflowId(), currentNode.getInstanceName(), nodeDefinition.getType(),
+                        response.getWorkflowStatus(), response.getNextNode(), response.getDisposition());
+            }
 
             if (response == null) {
                 throw ApplicationFailure.newNonRetryableFailure(
@@ -217,8 +220,8 @@ public class WorkflowNodeExecutor {
                             .build()
             );
 
-            logger.debug("WfId={} disconnected node={} response={}", workflowState.getWorkflowId(),
-                    workflowNode.getInstanceName(), response);
+            logger.debug("WfId={} disconnected node={} response status={}", workflowState.getWorkflowId(),
+                    workflowNode.getInstanceName(), response == null ? null : response.getWorkflowStatus());
             if (response == null) {
                 return buildResponse(workflowUtilityRequest, WorkflowUtilityStatus.FAILURE, new ActivityResponse());
             }
@@ -306,8 +309,8 @@ public class WorkflowNodeExecutor {
     }
 
     private void handleWaitingState(String workflowId, ActivityThinResponse activityThinResponse) {
-        logger.debug("WfId={} parking in WAITING mode={} view={}", workflowId,
-                workflowState.getWorkflowExecutionMode(), activityThinResponse.getView());
+        logger.debug("WfId={} parking in WAITING mode={} viewPresent={}", workflowId,
+                workflowState.getWorkflowExecutionMode(), activityThinResponse.getView() != null);
         this.workflowState.setView(activityThinResponse.getView());
         // Notify API via Redis only in SYNC mode; ASYNC workflows don't block the API thread
         if (workflowState.getWorkflowExecutionMode() != WorkflowExecutionMode.ASYNC) {
@@ -321,15 +324,15 @@ public class WorkflowNodeExecutor {
     }
 
     private void handleSchedulerWaitingState(String workflowId, ActivityThinResponse activityThinResponse) {
-        logger.debug("WfId={} parking in SCHEDULER_WAITING view={}", workflowId, activityThinResponse.getView());
+        logger.debug("WfId={} parking in SCHEDULER_WAITING viewPresent={}", workflowId, activityThinResponse.getView() != null);
         this.workflowState.setView(activityThinResponse.getView());
         io.temporal.workflow.Workflow.await(() -> !this.workflowState.getStatus().equals(WorkflowStatus.SCHEDULER_WAITING));
         logger.debug("WfId={} unparked from SCHEDULER_WAITING status={}", workflowId, workflowState.getStatus());
     }
 
     private void handleAsyncCompleteState(String workflowId, ActivityThinResponse activityThinResponse, Workflow workflow, Map<String, String> threadContext) {
-        logger.debug("WfId={} ASYNC_COMPLETE disposition={} view={}", workflowId,
-                activityThinResponse.getDisposition(), activityThinResponse.getView());
+        logger.debug("WfId={} ASYNC_COMPLETE disposition={} viewPresent={}", workflowId,
+                activityThinResponse.getDisposition(), activityThinResponse.getView() != null);
         this.workflowState.setView(activityThinResponse.getView());
         this.workflowState.setDisposition(activityThinResponse.getDisposition());
 
@@ -341,7 +344,7 @@ public class WorkflowNodeExecutor {
     }
 
     private void handleFailedState(String workflowId, ActivityThinResponse activityThinResponse) {
-        logger.debug("WfId={} FAILED errorResponse={}", workflowId, activityThinResponse.getErrorResponse());
+        logger.debug("WfId={} FAILED errorResponsePresent={}", workflowId, activityThinResponse.getErrorResponse() != null);
         if (activityThinResponse.getErrorResponse() != null) {
             this.workflowState.setErrorMessage(activityThinResponse.getErrorResponse().asText());
         }
@@ -355,8 +358,8 @@ public class WorkflowNodeExecutor {
     }
 
     private void handleCompletedState(String workflowId, ActivityThinResponse activityThinResponse, Workflow workflow, Map<String, String> threadContext) {
-        logger.debug("WfId={} COMPLETED disposition={} view={}", workflowId,
-                activityThinResponse.getDisposition(), activityThinResponse.getView());
+        logger.debug("WfId={} COMPLETED disposition={} viewPresent={}", workflowId,
+                activityThinResponse.getDisposition(), activityThinResponse.getView() != null);
         this.workflowState.setView(activityThinResponse.getView());
         this.workflowState.setDisposition(activityThinResponse.getDisposition());
         if (workflowState.getWorkflowExecutionMode() != WorkflowExecutionMode.ASYNC) {
@@ -433,8 +436,8 @@ public class WorkflowNodeExecutor {
 
         ChildNode childNode = (ChildNode) currentNode.getNodeDefinition();
         WorkflowStartRequest childStartRequest = buildChildWorkflowStartRequest(workflowStartRequest, childNode);
-        logger.debug("WfId={} node={} invoking child mode={} childRequest={}", workflowState.getWorkflowId(),
-                currentNode.getInstanceName(), childNode.getExecutionMode(), childStartRequest);
+        logger.debug("WfId={} node={} invoking child mode={} childWorkflowId={}", workflowState.getWorkflowId(),
+                currentNode.getInstanceName(), childNode.getExecutionMode(), childStartRequest.getWorkflowId());
         if (childNode.getExecutionMode() == ExecutionMode.ASYNC) {
             invokeChildDontWaitForResults(childStartRequest);
         } else {

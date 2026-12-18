@@ -34,7 +34,7 @@ public class NodeDefinitionService {
         String nodeKey = generateRowKey(wfNodeData.getId(), Version.SNAPSHOT);
         checkNodeExistence(nodeKey);
         createNode(nodeKey, wfNodeData);
-        log.debug("addNode created key={} node={}", nodeKey, wfNodeData);
+        log.debug("addNode created key={} type={} version={}", nodeKey, wfNodeData.getType(), wfNodeData.getVersion());
         return wfNodeData;
     }
 
@@ -44,7 +44,7 @@ public class NodeDefinitionService {
         NodeDefinition existingNode = updateExistingNode(existingNodeHB, wfNodeData);
 
         updateNodeInHBase(nodeKey, existingNode);
-        log.debug("updateNode merged key={} node={}", nodeKey, existingNode);
+        log.debug("updateNode merged key={} type={} version={}", nodeKey, existingNode.getType(), existingNode.getVersion());
         return wfNodeData;
     }
 

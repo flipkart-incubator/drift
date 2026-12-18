@@ -76,7 +76,8 @@ public class WorkflowDefinitionService {
 
         checkWorkflowExistence(workflowKey);
         createWorkflow(workflowKey, workflowData);
-        log.debug("addWorkflow created key={} workflow={}", workflowKey, workflowData);
+        log.debug("addWorkflow created key={} version={} nodeCount={}", workflowKey, workflowData.getVersion(),
+                workflowData.getStates() == null ? 0 : workflowData.getStates().size());
 
         return workflowData;
     }
@@ -122,7 +123,8 @@ public class WorkflowDefinitionService {
         validateWorkflowBeforePublish(existingWorkflow);
         try {
             updateWorkflowInHBase(workflowKey, existingWorkflow);
-          log.debug("updateWorkflow merged key={} workflow={}", workflowKey, existingWorkflow);
+            log.debug("updateWorkflow merged key={} version={} nodeCount={}", workflowKey, existingWorkflow.getVersion(),
+                    existingWorkflow.getStates() == null ? 0 : existingWorkflow.getStates().size());
         } finally {
             executionModeCache.invalidate(workflowKey);
         }
@@ -345,7 +347,7 @@ public class WorkflowDefinitionService {
 
         String activeKey = generateRowKey(id, Version.ACTIVE);
         createWorkflow(activeKey, workflow);
-        log.debug("publishWorkflow id={} first publish version={}", id, version);
+        log.debug("markActive id={} version={} activeKey={}", id, versionId, activeKey);
         invalidateWorkflowCaches(activeKey);
 
     }

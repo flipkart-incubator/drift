@@ -22,7 +22,6 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
-import java.util.regex.Pattern;
 
 import static com.flipkart.drift.commons.model.enums.HttpContentTypeEnum.APPLICATION_X_WWW_FORM_URLENCODED;
 
@@ -43,8 +42,6 @@ public class HttpExecutor {
         this.httpService = retrofit.create(HttpService.class);
         this.objectMapper = new ObjectMapper();
     }
-
-    private static final Pattern SENSITIVE_HEADER = Pattern.compile("authorization|cookie|token|secret|api[-_]?key", Pattern.CASE_INSENSITIVE);
 
     public static HttpExecutor getInstance(String url) {
         String baseUrl = extractBaseUrl(url);
@@ -83,11 +80,8 @@ public class HttpExecutor {
         Stopwatch stopwatch = requestScope.timer("http_request_duration_ms").start();
         try {
             Call<ResponseBody> call;
-            addAuthToken(httpDetails);
             long requestStart = System.currentTimeMillis();
-            log.debug("HTTP request apiIdentifier={} method={} url={} queryParams={} headers={} body={}", apiIdentifier,
-                    method, httpDetails.getUrl(), httpDetails.getQueryParams(), maskHeaders(httpDetails.getHeaders()),
-                    httpDetails.getBody());
+            addAuthToken(httpDetails);
             switch (httpDetails.getMethod()) {
                 case GET:
                     call = httpService.get(httpDetails.getUrl(), httpDetails.getHeaders(), httpDetails.getQueryParams());
@@ -115,8 +109,8 @@ public class HttpExecutor {
             }
 
             Response<ResponseBody> response = call.execute();
-            log.debug("HTTP response apiIdentifier={} url={} code={} durationMs={}", apiIdentifier, httpDetails.getUrl(),
-                    response.code(), System.currentTimeMillis() - requestStart);
+            log.debug("HTTP call apiIdentifier={} method={} code={} durationMs={}", apiIdentifier, method, response.code(),
+                    System.currentTimeMillis() - requestStart);
 
             if (response.isSuccessful()) {
                 // Record success metric
@@ -126,7 +120,6 @@ public class HttpExecutor {
                         return JsonNodeFactory.instance.objectNode();
                     }
                     String bodyString = responseBody.string();
-                    log.debug("HTTP response body apiIdentifier={} url={} body={}", apiIdentifier, httpDetails.getUrl(), bodyString);
                     if (bodyString.isEmpty()) {
                         return JsonNodeFactory.instance.objectNode();
                     }
@@ -134,7 +127,6 @@ public class HttpExecutor {
                 }
             } else {
                 log.error("HTTP error code: " + response.code() + ", headers: " + response.headers().toString());
-                logErrorBody(apiIdentifier, httpDetails.getUrl(), response);
                 // Record failure metric
                 requestScope.counter("http_requests_failure").inc(1);
                 throw new IOException("HTTP error code: " + response.code());
@@ -147,27 +139,6 @@ public class HttpExecutor {
             // Stop the timer
             stopwatch.stop();
         }
-    }
-
-    private static void logErrorBody(String apiIdentifier, String url, Response<ResponseBody> response) {
-        if (!log.isDebugEnabled() || response.errorBody() == null) {
-            return;
-        }
-        try {
-            log.debug("HTTP error body apiIdentifier={} url={} code={} body={}", apiIdentifier, url, response.code(),
-                    response.errorBody().string());
-        } catch (IOException e) {
-            log.debug("HTTP error body apiIdentifier={} url={} could not be read: {}", apiIdentifier, url, e.getMessage());
-        }
-    }
-
-    private static Map<String, String> maskHeaders(Map<String, String> headers) {
-        if (headers == null) {
-            return null;
-        }
-        Map<String, String> masked = new HashMap<>(headers);
-        masked.replaceAll((name, value) -> SENSITIVE_HEADER.matcher(name).find() ? "***" : value);
-        return masked;
     }
 
     private static void addAuthToken(HttpDetails httpDetails) {

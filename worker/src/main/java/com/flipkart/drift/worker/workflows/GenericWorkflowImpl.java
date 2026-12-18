@@ -49,7 +49,8 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
     @Timed(name = "workflow.start.duration")
     public void startWorkflow(WorkflowStartRequest workflowStartRequest) {
         try {
-            logger.debug("WfId={} startWorkflow request={}", io.temporal.workflow.Workflow.getInfo().getWorkflowId(), workflowStartRequest);
+            logger.debug("WfId={} startWorkflow mode={}", io.temporal.workflow.Workflow.getInfo().getWorkflowId(),
+                    workflowStartRequest.getWorkflowExecutionMode());
             initializeWorkflow(workflowStartRequest);
             Workflow workflow = fetchDsl(workflowStartRequest);
             if (workflow == null) {
@@ -100,8 +101,9 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
     @Timed(name = "workflow.resume.duration")
     public void resumeWorkflow(WorkflowResumeRequest workflowResumeRequest) {
         try {
-            logger.debug("WfId={} resumeWorkflow request={} currentStatus={} parallel={}", workflowState.getWorkflowId(),
-                    workflowResumeRequest, workflowState.getStatus(), parallelExecutionActive);
+            logger.debug("WfId={} resumeWorkflow eventType={} mode={} currentStatus={} parallel={}", workflowState.getWorkflowId(),
+                    workflowResumeRequest.getEventType(), workflowResumeRequest.getWorkflowExecutionMode(),
+                    workflowState.getStatus(), parallelExecutionActive);
             String nodeRef = parallelExecutionActive && parallelEngine != null
                     ? parallelEngine.resolveNodeForEventType(workflowResumeRequest.getEventType())
                     : this.workflowState.getCurrentNodeRef();
@@ -183,8 +185,7 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
 
     @Override
     public void terminateWorkflow(WorkflowTerminateRequest workflowTerminateRequest) {
-        logger.debug("WfId={} terminateWorkflow request={} previousStatus={}", workflowState.getWorkflowId(),
-                workflowTerminateRequest, workflowState.getStatus());
+        logger.debug("WfId={} terminateWorkflow previousStatus={}", workflowState.getWorkflowId(), workflowState.getStatus());
         this.workflowState.setStatus(WorkflowStatus.TERMINATED);
     }
 
@@ -255,7 +256,6 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
         FetchWorkflowActivity fetchWorkflowActivity = io.temporal.workflow.Workflow.newActivityStub(
                 FetchWorkflowActivity.class, OptionsStore.activityOptions);
         Workflow workflow = fetchWorkflowActivity.fetchWorkflowBasedOnRequest(workflowRequest);
-        logger.debug("WfId={} dsl definition={}", workflowState.getWorkflowId(), workflow);
         return workflow;
     }
 
@@ -271,7 +271,7 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
         FetchWorkflowActivity fetchWorkflowActivity = io.temporal.workflow.Workflow.newActivityStub(
                 FetchWorkflowActivity.class, OptionsStore.activityOptions);
         String node = workflowUtilityRequest.getNode();
-        logger.debug("WfId={} executeDisconnectedNode request={}", workflowState.getWorkflowId(), workflowUtilityRequest);
+        logger.debug("WfId={} executeDisconnectedNode node={}", workflowState.getWorkflowId(), node);
 
         WorkflowNode workflowNode;
         if (this.workflowState.getWorkflowDslId() != null

@@ -174,7 +174,8 @@ public class ParallelWorkflowEngine {
                 continue;
             }
 
-            logger.debug("WfId={} node={} parallel response={}", workflowState.getWorkflowId(), nodeName, response);
+            logger.debug("WfId={} node={} parallel response status={} nextNode={}", workflowState.getWorkflowId(), nodeName,
+                    response == null ? null : response.getWorkflowStatus(), response == null ? null : response.getNextNode());
             if (response == null) {
                 completed.add(nodeName);
                 onNodeComplete(nodeName, node, response);

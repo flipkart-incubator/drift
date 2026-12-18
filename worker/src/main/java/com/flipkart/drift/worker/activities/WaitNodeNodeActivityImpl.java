@@ -30,8 +30,8 @@ public class WaitNodeNodeActivityImpl extends BaseNodeActivityImpl<WaitNode> imp
         try {
             WaitType waitType = activityRequest.getNodeDefinition().getWaitType();
             WaitTypeExecutor waitExecutor = waitTypeExecutorMap.get(waitType);
-            log.debug("WfId={} wait node={} waitType={} config={}", activityRequest.getWorkflowId(),
-                    activityRequest.getInstanceName(), waitType, activityRequest.getNodeDefinition());
+            log.debug("WfId={} wait node={} id={} waitType={}", activityRequest.getWorkflowId(),
+                    activityRequest.getInstanceName(), activityRequest.getNodeDefinition().getId(), waitType);
             return waitExecutor.executeWait(activityRequest);
         } catch (Exception e) {
             log.error("Exception while executing wait node", e);

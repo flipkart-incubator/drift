@@ -37,7 +37,6 @@ import io.temporal.serviceclient.RpcRetryOptions;
 import io.temporal.serviceclient.WorkflowServiceStubs;
 import io.temporal.serviceclient.WorkflowServiceStubsOptions;
 import lombok.extern.slf4j.Slf4j;
-import org.slf4j.MDC;
 import org.apache.commons.lang3.StringUtils;
 
 import javax.ws.rs.core.Response;
@@ -89,10 +88,10 @@ public class TemporalService {
             workflowStartRequest.setWorkflowId(utility.generateWorkflowId(null, false));
         }
         workflowStartRequest.setThreadContext(RequestThreadContext.get().getLegacyThreadContext());
-        MDC.put("workflowId", workflowStartRequest.getWorkflowId());
-        log.debug("WfId={} startWorkflow request={} resolvedWorkflowId={} tenant={} clientId={}",
-                workflowStartRequest.getWorkflowId(), workflowStartRequest, resolvedWorkflowId,
-                RequestThreadContext.get().getTenant(), RequestThreadContext.get().getClientId());
+        log.debug("WfId={} startWorkflow requestedMode={} paramKeys={} resolvedWorkflowId={} tenant={} clientId={}",
+                workflowStartRequest.getWorkflowId(), workflowStartRequest.getWorkflowExecutionMode(),
+                workflowStartRequest.getParams() == null ? null : workflowStartRequest.getParams().keySet(),
+                resolvedWorkflowId, RequestThreadContext.get().getTenant(), RequestThreadContext.get().getClientId());
         return executeWorkflow(workflowStartRequest);
     }
 
@@ -145,10 +144,13 @@ public class TemporalService {
                             "Set executionMode=ASYNC or enable Redis (redisEnabled=true).");
                 }
                 redisPubSubService.subscribeAndExecute(workflowId, () -> {
+                    long startCallAt = System.currentTimeMillis();
                     WorkflowClient.start(workflow::startWorkflow, workflowStartRequest);
+                    log.debug("WfId={} temporal start call returned (SYNC) durationMs={}", workflowId,
+                            System.currentTimeMillis() - startCallAt);
                     return null;
                 }, START);
-                log.debug("WfId={} temporal start completed (SYNC) durationMs={}", workflowId,
+                log.debug("WfId={} sync wait completed (start call plus the whole workflow run) totalMs={}", workflowId,
                         System.currentTimeMillis() - startedAt);
                 if (idempotent) {
                     idempotencyMetrics.miss(RequestThreadContext.get().getTenant(), RequestThreadContext.get().getClientId());
@@ -186,7 +188,7 @@ public class TemporalService {
                     ? describeExistingWorkflow(workflowId)
                     : buildResponseAndReturn(client.newWorkflowStub(GenericWorkflow.class, workflowId));
             RequestThreadContext.get().setResolvedFromExistingWorkflow(true);
-            log.debug("WfId={} resolved from existing workflow response={}", workflowId, response);
+            log.debug("WfId={} resolved from existing workflow status={}", workflowId, response.getWorkflowStatus());
             return response;
         } catch (WorkflowNotFoundException | WorkflowQueryException notFound) {
             log.debug("WfId={} existing workflow not queryable ({}), allowPurgeRetry={}", workflowId,
@@ -201,8 +203,11 @@ public class TemporalService {
     }
 
     public WorkflowResponse resumeWorkflow(WorkflowResumeRequest workflowResumeRequest) {
-        MDC.put("workflowId", workflowResumeRequest.getWorkflowId());
-        log.debug("WfId={} resumeWorkflow request={}", workflowResumeRequest.getWorkflowId(), workflowResumeRequest);
+        log.debug("WfId={} resumeWorkflow eventType={} requestedMode={} paramKeys={} viewResponsePresent={}",
+                workflowResumeRequest.getWorkflowId(), workflowResumeRequest.getEventType(),
+                workflowResumeRequest.getWorkflowExecutionMode(),
+                workflowResumeRequest.getParams() == null ? null : workflowResumeRequest.getParams().keySet(),
+                workflowResumeRequest.getViewResponse() != null);
         try {
             workflowResumeRequest.setThreadContext(RequestThreadContext.get().getLegacyThreadContext());
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowResumeRequest.getWorkflowId());
@@ -212,8 +217,8 @@ public class TemporalService {
             WorkflowState currentState = workflow.getWorkflowState();
             WorkflowExecutionMode executionMode = resolveResumeExecutionMode(
                     workflowResumeRequest, currentState);
-            log.debug("WfId={} resume currentState={} executionMode={}", workflowResumeRequest.getWorkflowId(),
-                    currentState, executionMode);
+            log.debug("WfId={} resume currentStatus={} executionMode={}", workflowResumeRequest.getWorkflowId(),
+                    currentState.getStatus(), executionMode);
 
             if (executionMode == WorkflowExecutionMode.ASYNC) {
                 workflow.resumeWorkflow(workflowResumeRequest);
@@ -247,7 +252,6 @@ public class TemporalService {
     }
 
     public void unsidelineWorkflow(String workflowId, String nodeId) {
-        MDC.put("workflowId", workflowId);
         log.debug("WfId={} unsidelineWorkflow nodeId={}", workflowId, nodeId);
         try {
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowId);
@@ -265,9 +269,7 @@ public class TemporalService {
     }
 
     public void terminateWorkflow(WorkflowTerminateRequest workflowTerminateRequest) {
-        MDC.put("workflowId", workflowTerminateRequest.getWorkflowId());
-        log.debug("WfId={} terminateWorkflow request={}", workflowTerminateRequest.getWorkflowId(),
-                workflowTerminateRequest);
+        log.debug("WfId={} terminateWorkflow", workflowTerminateRequest.getWorkflowId());
         try {
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowTerminateRequest.getWorkflowId());
             workflow.terminateWorkflow(workflowTerminateRequest);
@@ -286,11 +288,11 @@ public class TemporalService {
     }
 
     public WorkflowState getWorkflowState(String workflowId) {
-        MDC.put("workflowId", workflowId);
         try {
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowId);
             WorkflowState state = workflow.getWorkflowState();
-            log.debug("WfId={} getWorkflowState state={}", workflowId, state);
+            log.debug("WfId={} getWorkflowState status={} disposition={} currentNodeRef={}", workflowId, state.getStatus(),
+                    state.getDisposition(), state.getCurrentNodeRef());
             return state;
         } catch (WorkflowException e) {
             log.error(WORKFLOW_EXCEPTION, e.getMessage(), e);
@@ -299,14 +301,14 @@ public class TemporalService {
     }
 
     public WorkflowUtilityResponse executeDisconnectedNode(WorkflowUtilityRequest workflowUtilityRequest) {
-        MDC.put("workflowId", workflowUtilityRequest.getWorkflowId());
-        log.debug("WfId={} executeDisconnectedNode request={}", workflowUtilityRequest.getWorkflowId(),
-                workflowUtilityRequest);
+        log.debug("WfId={} executeDisconnectedNode node={}", workflowUtilityRequest.getWorkflowId(),
+                workflowUtilityRequest.getNode());
         try {
             GenericWorkflow workflow = client.newWorkflowStub(GenericWorkflow.class, workflowUtilityRequest.getWorkflowId());
             workflowUtilityRequest.setThreadContext(RequestThreadContext.get().getLegacyThreadContext());
             WorkflowUtilityResponse response = workflow.executeDisconnectedNode(workflowUtilityRequest);
-            log.debug("WfId={} executeDisconnectedNode response={}", workflowUtilityRequest.getWorkflowId(), response);
+            log.debug("WfId={} executeDisconnectedNode status={}", workflowUtilityRequest.getWorkflowId(),
+                    response == null ? null : response.getStatus());
             return response;
         } catch (WorkflowException e) {
             log.error(WORKFLOW_EXCEPTION, e.getMessage(), e);
@@ -315,9 +317,12 @@ public class TemporalService {
     }
 
     private WorkflowResponse buildResponseAndReturn(GenericWorkflow workflow) {
+        long queryStart = System.currentTimeMillis();
         WorkflowState workflowState = workflow.getWorkflowState();
         View view = workflowState.getView();
-        log.debug("WfId={} building response state={}", workflowState.getWorkflowId(), workflowState);
+        log.debug("WfId={} building response status={} disposition={} currentNodeRef={} queryMs={}", workflowState.getWorkflowId(),
+                workflowState.getStatus(), workflowState.getDisposition(), workflowState.getCurrentNodeRef(),
+                System.currentTimeMillis() - queryStart);
         return WorkflowResponse.builder()
                 .disposition(workflowState.getDisposition())
                 .errorMessage(workflowState.getErrorMessage())

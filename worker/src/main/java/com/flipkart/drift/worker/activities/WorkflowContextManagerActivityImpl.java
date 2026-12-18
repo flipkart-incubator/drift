@@ -36,7 +36,7 @@ public class WorkflowContextManagerActivityImpl implements WorkflowContextManage
                 workflowStartRequest.getParams()
         );
         objectNode.set(Constants.GLOBAL_PARAMS, globalParams);
-        log.debug("WfId={} creating workflow context context={}", workflowId, objectNode);
+        log.debug("WfId={} creating workflow context", workflowId);
         workflowContextHBService.createEntity(WorkflowContext.builder()
                 .context(objectNode)
                 .workflowId(workflowId)
@@ -50,9 +50,10 @@ public class WorkflowContextManagerActivityImpl implements WorkflowContextManage
             throw Activity.wrap(new RuntimeException("Workflow context not found for workflowId: " + workflowResumeRequest.getWorkflowId()));
         }
         ObjectNode contextNode = workflowContextHB.getContext();
-        log.debug("WfId={} resuming workflow state nodeRef={} eventType={} viewResponse={} params={}",
+        log.debug("WfId={} resuming workflow state nodeRef={} eventType={} viewResponsePresent={} paramKeys={}",
                 workflowResumeRequest.getWorkflowId(), currentNodeRef, workflowResumeRequest.getEventType(),
-                workflowResumeRequest.getViewResponse(), workflowResumeRequest.getParams());
+                workflowResumeRequest.getViewResponse() != null,
+                workflowResumeRequest.getParams() == null ? null : workflowResumeRequest.getParams().keySet());
         String viewResponseKey = currentNodeRef + Constants.VIEW_RESPONSE_SUFFIX;
         if (workflowResumeRequest.getViewResponse() != null) {
             JsonNode viewResponse = ObjectMapperUtil.INSTANCE.getJsonNode(workflowResumeRequest.getViewResponse());
@@ -69,7 +70,6 @@ public class WorkflowContextManagerActivityImpl implements WorkflowContextManage
                 workflowResumeRequest.getParams()
         );
         contextNode.set(Constants.GLOBAL_PARAMS, globalParams);
-        log.debug("WfId={} workflow context after resume context={}", workflowResumeRequest.getWorkflowId(), contextNode);
         workflowContextHBService.updateEntity(WorkflowContext.builder()
                 .context(contextNode)
                 .workflowId(workflowResumeRequest.getWorkflowId())
@@ -100,7 +100,7 @@ public class WorkflowContextManagerActivityImpl implements WorkflowContextManage
         }
         ObjectNode contextWrapper = workflowUtilityRequest.getParameters() != null ?
                 MAPPER.valueToTree(workflowUtilityRequest.getParameters()) : MAPPER.createObjectNode();
-        log.debug("WfId={} disconnected node={} parameters={}", workflowId, workflowUtilityRequest.getNode(), contextWrapper);
+        log.debug("WfId={} disconnected node={}", workflowId, workflowUtilityRequest.getNode());
         workflowContextHBService.updateEntity(WorkflowContext.builder()
                 .context(workflowContextHB.getContext().set(workflowUtilityRequest.getNode(), contextWrapper))
                 .workflowId(workflowId)
