@@ -51,6 +51,9 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
         try {
             logger.debug("WfId={} startWorkflow mode={}", io.temporal.workflow.Workflow.getInfo().getWorkflowId(),
                     workflowStartRequest.getWorkflowExecutionMode());
+            logger.debug("WfId={} first workflow task delayMs={}", io.temporal.workflow.Workflow.getInfo().getWorkflowId(),
+                    io.temporal.workflow.Workflow.currentTimeMillis()
+                            - io.temporal.workflow.Workflow.getInfo().getRunStartedTimestampMillis());
             initializeWorkflow(workflowStartRequest);
             Workflow workflow = fetchDsl(workflowStartRequest);
             if (workflow == null) {
@@ -240,8 +243,11 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
                         ? workflowStartRequest.getWorkflowExecutionMode()
                         : WorkflowExecutionMode.SYNC
         );
+        long createStart = io.temporal.workflow.Workflow.currentTimeMillis();
         io.temporal.workflow.Workflow.newActivityStub(WorkflowContextManagerActivity.class, ActivityOptionsBuilderHolder.get().buildContextOptions())
                 .persistWorkflowState(workflowStartRequest, io.temporal.workflow.Workflow.getInfo().getWorkflowId());
+        logger.debug("WfId={} context create durationMs={}", workflowState.getWorkflowId(),
+                io.temporal.workflow.Workflow.currentTimeMillis() - createStart);
     }
 
     private void resolveParallelExecutionMode(Workflow workflow, WorkflowStartRequest workflowStartRequest) {
@@ -255,7 +261,10 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
         log.info("Fetching workflow DSL for issueId: {}", safeIssueId(workflowRequest));
         FetchWorkflowActivity fetchWorkflowActivity = io.temporal.workflow.Workflow.newActivityStub(
                 FetchWorkflowActivity.class, OptionsStore.activityOptions);
+        long fetchStart = io.temporal.workflow.Workflow.currentTimeMillis();
         Workflow workflow = fetchWorkflowActivity.fetchWorkflowBasedOnRequest(workflowRequest);
+        logger.debug("WfId={} dsl fetch durationMs={}", workflowState.getWorkflowId(),
+                io.temporal.workflow.Workflow.currentTimeMillis() - fetchStart);
         return workflow;
     }
 

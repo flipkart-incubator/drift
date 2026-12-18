@@ -21,6 +21,7 @@ import com.flipkart.drift.worker.service.WorkflowContextHBService;
 import com.flipkart.drift.commons.utils.ObjectMapperUtil;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
 import io.temporal.activity.Activity;
+import io.temporal.activity.ActivityInfo;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
@@ -80,10 +81,13 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
             throw Activity.wrap(new RuntimeException("Workflow context not found for ID: " + workflowId));
         }
         if (log.isDebugEnabled()) {
-            log.debug("WfId={} node={} nodeId={} type={} attempt={} context fetched durationMs={}", workflowId,
+            ActivityInfo info = Activity.getExecutionContext().getInfo();
+            // Server timestamps for this attempt only: time spent waiting for a worker slot. Local activities have no task queue.
+            log.debug("WfId={} node={} nodeId={} type={} attempt={} queueWaitMs={} context fetched durationMs={}", workflowId,
                     activityThinRequest.getWorkflowNode().getInstanceName(), activityThinRequest.getNodeDefinition().getId(),
-                    activityThinRequest.getNodeDefinition().getType(),
-                    Activity.getExecutionContext().getInfo().getAttempt(), System.currentTimeMillis() - startTime);
+                    activityThinRequest.getNodeDefinition().getType(), info.getAttempt(),
+                    info.isLocal() ? null : info.getStartedTimestamp() - info.getCurrentAttemptScheduledTimestamp(),
+                    System.currentTimeMillis() - startTime);
         }
 
         ActivityRequest<T> activityRequest = new ActivityRequest<>();
