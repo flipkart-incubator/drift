@@ -76,6 +76,8 @@ public class WorkflowDefinitionService {
 
         checkWorkflowExistence(workflowKey);
         createWorkflow(workflowKey, workflowData);
+        log.debug("addWorkflow created key={} version={} nodeCount={}", workflowKey, workflowData.getVersion(),
+                workflowData.getStates() == null ? 0 : workflowData.getStates().size());
 
         return workflowData;
     }
@@ -121,6 +123,8 @@ public class WorkflowDefinitionService {
         validateWorkflowBeforePublish(existingWorkflow);
         try {
             updateWorkflowInHBase(workflowKey, existingWorkflow);
+            log.debug("updateWorkflow merged key={} version={} nodeCount={}", workflowKey, existingWorkflow.getVersion(),
+                    existingWorkflow.getStates() == null ? 0 : existingWorkflow.getStates().size());
         } finally {
             executionModeCache.invalidate(workflowKey);
         }
@@ -129,6 +133,7 @@ public class WorkflowDefinitionService {
 
     public Workflow getWorkflowById(String id, String version) {
         String workflowKey = generateRowKey(id, parseVersion(version));
+        log.debug("getWorkflowById key={}", workflowKey);
         return getWorkflowFromWorkflowHB(workflowKey);
     }
 
@@ -255,6 +260,8 @@ public class WorkflowDefinitionService {
 
             String latestKey = generateRowKey(id, Version.LATEST);
             WorkflowHB latestWorkflowHB = workflowDefinitionDao.get(latestKey, ConnectionType.HOT);
+            log.debug("publishWorkflow id={} snapshotKey={} latestKey={} latestExists={}", id, snapshotKey, latestKey,
+                    latestWorkflowHB != null);
             Integer version;
 
             if (latestWorkflowHB == null) {
@@ -265,6 +272,7 @@ public class WorkflowDefinitionService {
 
                 String versionKey = generateRowKey(id, version);
                 createWorkflow(versionKey, workflow); // ABC_1
+                log.debug("publishWorkflow id={} first publish version={}", id, version);
                 invalidateWorkflowCaches(versionKey, latestKey);
 
                 return;
@@ -276,6 +284,7 @@ public class WorkflowDefinitionService {
 
             String versionKey = generateRowKey(id, version);
             createWorkflow(versionKey, workflow); // ABC_2 abc_3
+            log.debug("publishWorkflow id={} new version={} (previous latest={})", id, version, latestWorkflow.getVersion());
 
             updateWorkflowInHBase(latestKey, workflow); //ABC_LATEST->Data of ABC_2 abc3
             invalidateWorkflowCaches(versionKey, latestKey);
@@ -338,6 +347,7 @@ public class WorkflowDefinitionService {
 
         String activeKey = generateRowKey(id, Version.ACTIVE);
         createWorkflow(activeKey, workflow);
+        log.debug("markActive id={} version={} activeKey={}", id, versionId, activeKey);
         invalidateWorkflowCaches(activeKey);
 
     }

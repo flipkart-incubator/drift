@@ -21,6 +21,7 @@ import com.flipkart.drift.worker.service.WorkflowContextHBService;
 import com.flipkart.drift.commons.utils.ObjectMapperUtil;
 import com.flipkart.drift.sdk.model.enums.WorkflowStatus;
 import io.temporal.activity.Activity;
+import io.temporal.activity.ActivityInfo;
 import lombok.extern.slf4j.Slf4j;
 
 import java.io.IOException;
@@ -72,11 +73,21 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
     // Private helper method containing common steps 1-3
     private ActivityResponse executeWithContextManagement(ActivityThinRequest<T> activityThinRequest) {
         String workflowId = activityThinRequest.getWorkflowId();
+        long startTime = System.currentTimeMillis();
 
         // Step 1: Fetch context from HBase
         WorkflowContextHB context = workflowContextHBService.getEntityById(workflowId, activityThinRequest.getThreadContext());
         if (context == null) {
             throw Activity.wrap(new RuntimeException("Workflow context not found for ID: " + workflowId));
+        }
+        if (log.isDebugEnabled()) {
+            ActivityInfo info = Activity.getExecutionContext().getInfo();
+            // Server timestamps for this attempt only: time spent waiting for a worker slot. Local activities have no task queue.
+            log.debug("WfId={} node={} nodeId={} type={} attempt={} queueWaitMs={} context fetched durationMs={}", workflowId,
+                    activityThinRequest.getWorkflowNode().getInstanceName(), activityThinRequest.getNodeDefinition().getId(),
+                    activityThinRequest.getNodeDefinition().getType(), info.getAttempt(),
+                    info.isLocal() ? null : info.getStartedTimestamp() - info.getCurrentAttemptScheduledTimestamp(),
+                    System.currentTimeMillis() - startTime);
         }
 
         ActivityRequest<T> activityRequest = new ActivityRequest<>();
@@ -89,7 +100,11 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
         activityRequest.setNodeDefinition(activityThinRequest.getNodeDefinition());
         activityRequest.setInstanceName(activityThinRequest.getWorkflowNode().getInstanceName());
         // Step 2: Execute the actual logic
+        long executeStart = System.currentTimeMillis();
         ActivityResponse response = executeNode(activityRequest);
+        log.debug("WfId={} node={} executeNode status={} nextNode={} durationMs={}", workflowId,
+                activityRequest.getInstanceName(), response.getWorkflowStatus(), response.getNextNode(),
+                System.currentTimeMillis() - executeStart);
 
         // Step 2a: If the WorkflowNode has an inline waitConfig with expectedEventTypesVar,
         // resolve the context variable here while we still have the HBase context.
@@ -107,14 +122,20 @@ public abstract class BaseNodeActivityImpl<T extends NodeDefinition> implements 
                 && response.getWorkflowStatus() != WorkflowStatus.ASYNC_COMPLETE
                 && response.getWorkflowStatus() != WorkflowStatus.WAITING
                 && response.getWorkflowStatus() != WorkflowStatus.SIDELINED) {
+            log.debug("WfId={} node={} terminal node, overriding status {} -> COMPLETED", workflowId,
+                    activityRequest.getInstanceName(), response.getWorkflowStatus());
             response.setWorkflowStatus(WorkflowStatus.COMPLETED);
         }
 
         // Step 3: Persist updated context
+        long persistStart = System.currentTimeMillis();
         workflowContextHBService.updateEntity(WorkflowContext.builder()
                 .workflowId(workflowId)
                 .context(context.getContext().putPOJO(generateNodeIdentifier(activityThinRequest.getWorkflowNode()), response.getNodeResponse()))
                 .build(), activityThinRequest.getThreadContext());
+        log.debug("WfId={} node={} context persisted persistDurationMs={} totalDurationMs={}", workflowId,
+                activityRequest.getInstanceName(), System.currentTimeMillis() - persistStart,
+                System.currentTimeMillis() - startTime);
 
         return response;
     }

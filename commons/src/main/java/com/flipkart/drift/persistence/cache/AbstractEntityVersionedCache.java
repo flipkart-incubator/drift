@@ -34,6 +34,7 @@ public abstract class AbstractEntityVersionedCache<APP_ENTITY, DB_ENTITY> implem
         CacheLoader<String, APP_ENTITY> loader = new CacheLoader<>() {
             @Override
             public APP_ENTITY load(String rowKey) throws Exception {
+                log.debug("Cache load from DB rowKey={}", rowKey);
                 DB_ENTITY dbEntity = getEntityFromDb(rowKey);
                 if (dbEntity == null) {
                     throw new Exception("Cache load failed for key: " + rowKey + " as entity is not found in DB.");
@@ -64,6 +65,9 @@ public abstract class AbstractEntityVersionedCache<APP_ENTITY, DB_ENTITY> implem
     @Override
     public Optional<APP_ENTITY> get(String entityId, String version, String tenant) {
         String rowKey = getRowKey(entityId, version, tenant);
+        if (log.isDebugEnabled()) {
+            log.debug("Cache get rowKey={} hit={}", rowKey, cache.getIfPresent(rowKey) != null);
+        }
         try {
             return Optional.ofNullable(cache.get(rowKey));
         } catch (ExecutionException e) {

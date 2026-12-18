@@ -68,6 +68,8 @@ public class InstructionNodeActivityImpl extends BaseNodeActivityImpl<Instructio
                 workflowStatus = WorkflowStatus.WAITING;
             }
 
+            log.debug("WfId={} instruction node={} disposition={} workflowStatus={}", activityRequest.getWorkflowId(),
+                    activityRequest.getInstanceName(), attributeDetails.getAttribute(), workflowStatus);
             return ActivityResponse.builder()
                     .disposition(attributeDetails.getAttribute())
                     .workflowStatus(workflowStatus)

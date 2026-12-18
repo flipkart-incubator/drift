@@ -49,6 +49,11 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
     @Timed(name = "workflow.start.duration")
     public void startWorkflow(WorkflowStartRequest workflowStartRequest) {
         try {
+            logger.debug("WfId={} startWorkflow mode={}", io.temporal.workflow.Workflow.getInfo().getWorkflowId(),
+                    workflowStartRequest.getWorkflowExecutionMode());
+            logger.debug("WfId={} first workflow task delayMs={}", io.temporal.workflow.Workflow.getInfo().getWorkflowId(),
+                    io.temporal.workflow.Workflow.currentTimeMillis()
+                            - io.temporal.workflow.Workflow.getInfo().getRunStartedTimestampMillis());
             initializeWorkflow(workflowStartRequest);
             Workflow workflow = fetchDsl(workflowStartRequest);
             if (workflow == null) {
@@ -57,6 +62,10 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
                         "WORKFLOW_NOT_FOUND"
                 );
             }
+            logger.debug("WfId={} dsl fetched workflowDefinition={} startNode={} nodeCount={} parallel={} postCompletionNodes={}",
+                    workflowState.getWorkflowId(), workflow.getId(), workflow.getStartNode(),
+                    workflow.getStates() != null ? workflow.getStates().size() : 0, workflow.isParallel(),
+                    workflow.getPostWorkflowCompletionNodes());
             WorkflowNode currentNode = workflow.getStates().get(workflow.getStartNode());
             if (currentNode == null) {
                 throw ApplicationFailure.newNonRetryableFailure(
@@ -95,6 +104,9 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
     @Timed(name = "workflow.resume.duration")
     public void resumeWorkflow(WorkflowResumeRequest workflowResumeRequest) {
         try {
+            logger.debug("WfId={} resumeWorkflow eventType={} mode={} currentStatus={} parallel={}", workflowState.getWorkflowId(),
+                    workflowResumeRequest.getEventType(), workflowResumeRequest.getWorkflowExecutionMode(),
+                    workflowState.getStatus(), parallelExecutionActive);
             String nodeRef = parallelExecutionActive && parallelEngine != null
                     ? parallelEngine.resolveNodeForEventType(workflowResumeRequest.getEventType())
                     : this.workflowState.getCurrentNodeRef();
@@ -115,6 +127,9 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
             if (!parallelExecutionActive && isResumeConditionMet()) {
                 this.workflowState.setStatus(WorkflowStatus.RUNNING);
             }
+            logger.debug("WfId={} resumeWorkflow done nodeRef={} eventType={} status={} receivedEventTypes={}",
+                    workflowState.getWorkflowId(), nodeRef, eventType, workflowState.getStatus(),
+                    workflowState.getReceivedEventTypes());
         } catch (Exception e) {
             logger.error("Error resuming workflow: {}", e.getMessage(), e);
             this.workflowState.setStatus(WorkflowStatus.FAILED);
@@ -173,6 +188,7 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
 
     @Override
     public void terminateWorkflow(WorkflowTerminateRequest workflowTerminateRequest) {
+        logger.debug("WfId={} terminateWorkflow previousStatus={}", workflowState.getWorkflowId(), workflowState.getStatus());
         this.workflowState.setStatus(WorkflowStatus.TERMINATED);
     }
 
@@ -183,20 +199,29 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
     }
 
     private void executeWorkflowNodes(Workflow workflow, WorkflowNode currentNode, String workflowId, Map<String, String> threadContext, WorkflowStartRequest workflowStartRequest) {
+        int iteration = 0;
         while (currentNode != null) {
             ActivityThinResponse activityThinResponse;
             try {
                 logger.info("WfId : {} Running node: {}", workflowId, currentNode.getInstanceName());
+                logger.debug("WfId={} node={} iteration={} enter parameters={}", workflowId, currentNode.getInstanceName(),
+                        ++iteration, currentNode.getParameters());
                 activityThinResponse = nodeExecutor.executeNode(currentNode, threadContext, workflowStartRequest);
             } catch (Exception e) {
+                String failedNode = currentNode.getInstanceName();
                 currentNode = nodeExecutor.handleNodeExecutionError(e, workflow);
+                logger.debug("WfId={} node={} failed error={} fallbackNode={}", workflowId, failedNode, e.getMessage(),
+                        currentNode.getInstanceName());
                 continue;
             }
             if (activityThinResponse != null) {
                 nodeExecutor.handleNodeResponseStatus(workflowId, activityThinResponse, workflow, threadContext);
             }
+            logger.debug("WfId={} node={} exit status={} nextNode={}", workflowId, currentNode.getInstanceName(),
+                    workflowState.getStatus(), currentNode.getNextNode());
             currentNode = workflow.getStates().get(currentNode.getNextNode());
         }
+        logger.debug("WfId={} no further node, loop ended status={}", workflowId, workflowState.getStatus());
     }
 
     private void initializeWorkflow(WorkflowStartRequest workflowStartRequest) {
@@ -218,8 +243,11 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
                         ? workflowStartRequest.getWorkflowExecutionMode()
                         : WorkflowExecutionMode.SYNC
         );
+        long createStart = io.temporal.workflow.Workflow.currentTimeMillis();
         io.temporal.workflow.Workflow.newActivityStub(WorkflowContextManagerActivity.class, ActivityOptionsBuilderHolder.get().buildContextOptions())
                 .persistWorkflowState(workflowStartRequest, io.temporal.workflow.Workflow.getInfo().getWorkflowId());
+        logger.debug("WfId={} context create durationMs={}", workflowState.getWorkflowId(),
+                io.temporal.workflow.Workflow.currentTimeMillis() - createStart);
     }
 
     private void resolveParallelExecutionMode(Workflow workflow, WorkflowStartRequest workflowStartRequest) {
@@ -233,8 +261,11 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
         log.info("Fetching workflow DSL for issueId: {}", safeIssueId(workflowRequest));
         FetchWorkflowActivity fetchWorkflowActivity = io.temporal.workflow.Workflow.newActivityStub(
                 FetchWorkflowActivity.class, OptionsStore.activityOptions);
-        return fetchWorkflowActivity.fetchWorkflowBasedOnRequest(workflowRequest);
-
+        long fetchStart = io.temporal.workflow.Workflow.currentTimeMillis();
+        Workflow workflow = fetchWorkflowActivity.fetchWorkflowBasedOnRequest(workflowRequest);
+        logger.debug("WfId={} dsl fetch durationMs={}", workflowState.getWorkflowId(),
+                io.temporal.workflow.Workflow.currentTimeMillis() - fetchStart);
+        return workflow;
     }
 
     private static String safeIssueId(WorkflowStartRequest request) {
@@ -249,6 +280,7 @@ public class GenericWorkflowImpl implements com.flipkart.drift.workflows.Generic
         FetchWorkflowActivity fetchWorkflowActivity = io.temporal.workflow.Workflow.newActivityStub(
                 FetchWorkflowActivity.class, OptionsStore.activityOptions);
         String node = workflowUtilityRequest.getNode();
+        logger.debug("WfId={} executeDisconnectedNode node={}", workflowState.getWorkflowId(), node);
 
         WorkflowNode workflowNode;
         if (this.workflowState.getWorkflowDslId() != null

@@ -17,7 +17,7 @@ data:
     logging:
       level: INFO
       loggers:
-        com.flipkart.drift: INFO
+        com.flipkart.drift: {{ .Values.env.DRIFT_LOG_LEVEL | default "INFO" }}
       appenders:
         - type: console
           threshold: ALL

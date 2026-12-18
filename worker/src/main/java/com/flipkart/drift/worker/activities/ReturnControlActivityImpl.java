@@ -21,6 +21,7 @@ public class ReturnControlActivityImpl implements ReturnControlActivity {
         Jedis jedis = jedisSentinelPool.getResource();
         log.info("Publishing redis event to {}", ASYNC_AWAIT_CHANNEL + workflowId);
         Long status = jedis.publish(ASYNC_AWAIT_CHANNEL + workflowId, "return");
+        log.debug("WfId={} redis publish channel={} subscribers={}", workflowId, ASYNC_AWAIT_CHANNEL + workflowId, status);
         jedis.close();
         return status;
     }
