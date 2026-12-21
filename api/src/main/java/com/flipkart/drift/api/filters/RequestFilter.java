@@ -40,7 +40,10 @@ public class RequestFilter implements ContainerRequestFilter {
         this.objectMapper = objectMapper;
     }
 
+    public static final String REQUEST_START_NANOS = "drift.requestStartNanos";
+
     public void filter(ContainerRequestContext containerRequestContext) {
+        containerRequestContext.setProperty(REQUEST_START_NANOS, System.nanoTime());
         RequestThreadContext.get().clear();
         setTransactionId();
         javax.ws.rs.core.MultivaluedMap<String, String> headers = containerRequestContext.getHeaders();

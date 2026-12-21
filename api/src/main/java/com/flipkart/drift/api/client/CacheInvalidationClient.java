@@ -40,6 +40,8 @@ public class CacheInvalidationClient {
      * @param key        HBase row key to invalidate, or "ALL"
      */
     public void invalidate(String cacheType, String key) {
+        log.debug("cache invalidation type={} key={} viaRedis={}", cacheType, key,
+                redisEnabled && jedisSentinelPool != null);
         if (redisEnabled && jedisSentinelPool != null) {
             publishRedisEvent(jedisSentinelPool, DSL_UPDATE_CHANNEL, cacheType + " " + key);
         } else {
@@ -70,6 +72,7 @@ public class CacheInvalidationClient {
             for (InetAddress address : addresses) {
                 postInvalidation(address.getHostAddress(), adminPort, timeoutMs, cacheType, key);
             }
+            log.debug("DNS fanout finished for cache type={} key={} pods={}", cacheType, key, addresses.length);
         } catch (Exception e) {
             log.error("Error during DNS fanout to workers for cache type={} key={}", cacheType, key, e);
             throw new IllegalStateException("DNS fanout failed for cache type=" + cacheType + " key=" + key, e);

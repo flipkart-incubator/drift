@@ -80,6 +80,7 @@ public class HttpExecutor {
         Stopwatch stopwatch = requestScope.timer("http_request_duration_ms").start();
         try {
             Call<ResponseBody> call;
+            long requestStart = System.currentTimeMillis();
             addAuthToken(httpDetails);
             switch (httpDetails.getMethod()) {
                 case GET:
@@ -108,6 +109,8 @@ public class HttpExecutor {
             }
 
             Response<ResponseBody> response = call.execute();
+            log.debug("HTTP call apiIdentifier={} method={} code={} durationMs={}", apiIdentifier, method, response.code(),
+                    System.currentTimeMillis() - requestStart);
 
             if (response.isSuccessful()) {
                 // Record success metric

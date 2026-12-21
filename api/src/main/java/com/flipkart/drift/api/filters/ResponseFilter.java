@@ -25,6 +25,9 @@ public class ResponseFilter implements ContainerResponseFilter {
             containerResponseContext.getHeaders().add("Access-Control-Allow-Headers", requestHeader);
         }
         containerResponseContext.getHeaders().add("X_SERVER_TRACE_ID", MDC.get("id"));
+        Object startNanos = containerRequestContext.getProperty(RequestFilter.REQUEST_START_NANOS);
+        log.debug("responded status={} totalMs={} traceId={}", containerResponseContext.getStatus(),
+                startNanos instanceof Long ? (System.nanoTime() - (Long) startNanos) / 1_000_000 : null, MDC.get("id"));
         addIdempotencyResponseHeaders(containerResponseContext);
         this.removeFromMDC();
     }

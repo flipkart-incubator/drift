@@ -37,6 +37,9 @@ public class GroovyNodeNodeActivityImpl extends BaseNodeActivityImpl<GroovyNode>
             TransformerDetails transformerDetails = ClientResolvedDetailBuilder
                     .evaluateGroovy(components, activityRequest.getNodeDefinition().getVersion(), contextWrapper.set(GLOBAL, activityRequest.getContext()), TransformerDetails.class);
             JsonNode groovyResponse = transformerDetails.getTransformedResponse();
+            log.debug("WfId={} groovy node={} id={} version={}", activityRequest.getWorkflowId(),
+                    activityRequest.getInstanceName(), activityRequest.getNodeDefinition().getId(),
+                    activityRequest.getNodeDefinition().getVersion());
             return ActivityResponse.builder()
                     .nodeResponse(groovyResponse)
                     .workflowStatus(WorkflowStatus.RUNNING).build();

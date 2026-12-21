@@ -68,6 +68,8 @@ public class ParallelWorkflowEngine {
         this.startRequest = startRequest;
         this.threadContext = threadContext;
         initDag(workflow);
+        logger.debug("WfId={} parallel dag initialised pendingDeps={} successors={} terminalNodes={} branchTargetGroups={}",
+                workflowState.getWorkflowId(), pendingDeps, successors, terminalNodes, branchTargetGroups);
         workflowState.setStatus(WorkflowStatus.RUNNING);
         workflowState.setSkippedNodes(skipped);
         workflowState.setBranchSelections(branchSelections);
@@ -79,6 +81,9 @@ public class ParallelWorkflowEngine {
                 isGlobalTerminal() || (inFlight.isEmpty() && !hasRemainingWork()));
 
         finalizeStatus();
+        logger.debug("WfId={} parallel execution finished status={} completed={} failed={} skipped={} errorMessage={}",
+                workflowState.getWorkflowId(), workflowState.getStatus(), completed, failedNodes, skipped,
+                workflowState.getErrorMessage());
     }
 
     private void initDag(Workflow workflow) {
@@ -123,6 +128,7 @@ public class ParallelWorkflowEngine {
                 ready.add(nodeName);
             }
         }
+        logger.debug("WfId={} ready nodes={} inFlight={} completed={}", workflowState.getWorkflowId(), ready, inFlight, completed);
         for (String nodeName : ready) {
             dispatchNode(nodeName);
         }
@@ -149,6 +155,7 @@ public class ParallelWorkflowEngine {
         }
         WorkflowNode node = workflow.getStates().get(nodeName);
         if (node == null) {
+            logger.debug("WfId={} node={} not found in workflow states", workflowState.getWorkflowId(), nodeName);
             failedNodes.add(nodeName);
             checkTermination();
             return;
@@ -167,6 +174,8 @@ public class ParallelWorkflowEngine {
                 continue;
             }
 
+            logger.debug("WfId={} node={} parallel response status={} nextNode={}", workflowState.getWorkflowId(), nodeName,
+                    response == null ? null : response.getWorkflowStatus(), response == null ? null : response.getNextNode());
             if (response == null) {
                 completed.add(nodeName);
                 onNodeComplete(nodeName, node, response);
@@ -306,6 +315,8 @@ public class ParallelWorkflowEngine {
 
     private void handleBranchCompletion(String branchName, ActivityThinResponse response) {
         String selectedNext = response.getNextNode();
+        logger.debug("WfId={} branch={} selected={} arms={}", workflowState.getWorkflowId(), branchName, selectedNext,
+                branchTargetGroups.getOrDefault(branchName, Collections.emptyList()));
         branchSelections.put(branchName, selectedNext);
         workflowState.setBranchSelections(branchSelections);
 
@@ -333,6 +344,7 @@ public class ParallelWorkflowEngine {
             if (skipped.contains(nodeName) || completed.contains(nodeName)) {
                 continue;
             }
+            logger.debug("WfId={} skipping node={} (subtree root={})", workflowState.getWorkflowId(), nodeName, root);
             skipped.add(nodeName);
             pendingDeps.remove(nodeName);
             NodeState ns = new NodeState(nodeName, NodeStatus.SKIPPED, null, null);
@@ -420,6 +432,8 @@ public class ParallelWorkflowEngine {
                 : config.getExpectedEventTypes();
         WaitSemantics semantics = config.getWaitSemantics() != null ? config.getWaitSemantics() : WaitSemantics.ALL;
 
+        logger.debug("WfId={} node={} parking for ON_EVENT expected={} semantics={}", workflowState.getWorkflowId(),
+                node.getInstanceName(), expected, semantics);
         NodeState nodeState = new NodeState(node.getInstanceName(), NodeStatus.WAITING, expected, semantics);
         parkUntilConditionMet(node, response, nodeState);
     }
@@ -433,6 +447,8 @@ public class ParallelWorkflowEngine {
                     workflowState.getWorkflowId(), node.getInstanceName(), duration, threadContext);
         }
         String syntheticType = ParallelWaitConditions.schedulerEventType(node.getInstanceName());
+        logger.debug("WfId={} node={} parking for SCHEDULER_WAIT syntheticEvent={}", workflowState.getWorkflowId(),
+                node.getInstanceName(), syntheticType);
         NodeState nodeState = new NodeState(node.getInstanceName(), NodeStatus.SCHEDULER_WAITING,
                 List.of(syntheticType), null);
         parkUntilConditionMet(node, response, nodeState);
@@ -478,6 +494,8 @@ public class ParallelWorkflowEngine {
     }
 
     private void finishParkedNode(WorkflowNode node, ActivityThinResponse response, NodeState nodeState) {
+        logger.debug("WfId={} node={} wait condition met receivedEventTypes={}", workflowState.getWorkflowId(),
+                node.getInstanceName(), workflowState.getReceivedEventTypes());
         ParallelWaitConditions.drainConsumedEvents(nodeState, workflowState.getReceivedEventTypes());
         workflowState.getNodeStates().remove(node.getInstanceName());
         completed.add(node.getInstanceName());
@@ -498,6 +516,8 @@ public class ParallelWorkflowEngine {
     }
 
     private void onNodeComplete(String nodeName, WorkflowNode node, ActivityThinResponse response) {
+        logger.debug("WfId={} node={} complete successors={} terminal={}", workflowState.getWorkflowId(), nodeName,
+                successors.getOrDefault(nodeName, Collections.emptyList()), terminalNodes.contains(nodeName));
         if (terminalNodes.contains(nodeName)) {
             completedTerminals.add(nodeName);
         }
@@ -525,11 +545,14 @@ public class ParallelWorkflowEngine {
         nonSkippedTerminals.removeAll(skipped);
 
         if (!nonSkippedTerminals.isEmpty() && completedTerminals.containsAll(nonSkippedTerminals)) {
+            logger.debug("WfId={} all non-skipped terminals completed={}", workflowState.getWorkflowId(), completedTerminals);
             workflowState.setStatus(WorkflowStatus.COMPLETED);
             return;
         }
 
         if (inFlight.isEmpty() && !hasRemainingWork()) {
+            logger.debug("WfId={} no in-flight or remaining work, marking FAILED completedTerminals={} failed={}",
+                    workflowState.getWorkflowId(), completedTerminals, failedNodes);
             workflowState.setStatus(WorkflowStatus.FAILED);
             if (workflowState.getErrorMessage() == null) {
                 workflowState.setErrorMessage(buildFailureMessage(nonSkippedTerminals));

@@ -27,6 +27,7 @@ resources:
     cpu: 2
 
 env:
+  DRIFT_LOG_LEVEL: "INFO"
   REDIS_PASSWORD: "your-redis-password"
   REDIS_MASTER: "your-redis-master"
   REDIS_SENTINELS: "your-redis-sentinel:26379"
